@@ -350,6 +350,13 @@
     "unlock": "Unlock"
   },
   "dash": {
+    "setup_title_both": "Let's get started! 🌟",
+    "setup_msg_both": "You haven't added any kids or tasks yet. Add your kids first, then add tasks they can complete to earn stars.",
+    "setup_title_kids": "Add your kids 🧒",
+    "setup_msg_kids": "You haven't added any kids yet. Add a kid so they can start earning stars.",
+    "setup_title_tasks": "Add some tasks ✅",
+    "setup_msg_tasks": "Your kids have no tasks yet. Add a task (like \"Brush teeth\") so they can earn stars.",
+    "setup_later": "Later",
     "subtask_n": "Subtask {{n}}",
     "missing_name": "Missing name",
     "missing_kid_name": "Please type the kid's name.",

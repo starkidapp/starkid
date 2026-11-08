@@ -48,3 +48,9 @@ app-example
 
 # Firebase hosting cache
 .firebase/
+
+# Raw screen recordings / screenshots (large, contain personal info). Anonymized copies live in screenshots/demo/
+*.mov
+*.MOV
+/ScreenRecording_*
+/screenshots/*.PNG

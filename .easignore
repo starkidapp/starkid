@@ -50,3 +50,8 @@ app-example
 # (.easignore replaces .gitignore for EAS uploads, so the rules above are copied in.)
 store-assets/
 .firebase/
+screenshots/
+*.mov
+*.MOV
+*.mp4
+*.MP4

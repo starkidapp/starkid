@@ -1,14 +1,14 @@
 import { auth, db } from "@/lib/firebase/config";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
 import {
   createContext,
   ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
-// import { auth, db } from "../firebase/config";
 
 export type Kid = { id: string; name: string; avatar: string; pin: string };
 
@@ -86,140 +86,145 @@ export function useKids() {
   return ctx;
 }
 
+type Lists = {
+  kids: Kid[];
+  tasks: Task[];
+  completions: Completion[];
+  competitions: Competition[];
+};
+type ListName = keyof Lists;
+/** Per-list update functions. Each is pure: it gets the current list and returns the next one. */
+type Changes = { [K in ListName]?: (current: Lists[K]) => Lists[K] };
+
+const EMPTY: Lists = { kids: [], tasks: [], completions: [], competitions: [] };
+
+/** Normalise a Firestore `parents/{uid}` document into the four lists. */
+function toLists(data: any): Lists {
+  const kids = (data?.kids || []).map((kid: any, idx: number) => {
+    const id = kid?.id || `kid-${idx}`;
+    const name =
+      typeof kid?.name === "string" && kid.name.trim().length > 0
+        ? kid.name.trim()
+        : `Kid ${idx + 1}`;
+    if (!kid?.name) {
+      console.warn(`Missing kid name for record ${id}; using fallback '${name}'`);
+    }
+    return {
+      id,
+      name,
+      avatar:
+        typeof kid?.avatar === "string" && kid.avatar.trim().length > 0
+          ? kid.avatar
+          : "🧒",
+      pin: typeof kid?.pin === "string" ? kid.pin : "",
+    };
+  });
+  return {
+    kids,
+    tasks: data?.tasks || [],
+    completions: data?.completions || [],
+    competitions: data?.competitions || [],
+  };
+}
+
+function applyChanges(base: Lists, changes: Changes): Lists {
+  const next = { ...base } as any;
+  for (const key of Object.keys(changes) as ListName[]) {
+    next[key] = (changes[key] as (current: any) => any)(base[key]);
+  }
+  return next;
+}
+
+/** Firestore rejects `undefined`, so drop undefined keys from every list item. */
+function cleanForFirestore(partial: Partial<Lists>) {
+  const out: any = {};
+  for (const [key, list] of Object.entries(partial)) {
+    out[key] = (list as any[]).map((item) => {
+      const cleaned: any = { ...item };
+      Object.keys(cleaned).forEach((k) => cleaned[k] === undefined && delete cleaned[k]);
+      return cleaned;
+    });
+  }
+  return out;
+}
+
 export function KidProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [kids, setKids] = useState<Kid[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [completions, setCompletions] = useState<Completion[]>([]);
-  const [competitions, setCompetitions] = useState<Competition[]>([]);
+  const [lists, setLists] = useState<Lists>(EMPTY);
+  // Always-current copy of `lists`, so actions never work from a stale render.
+  const latest = useRef<Lists>(EMPTY);
+  const { kids, tasks, completions, competitions } = lists;
 
+  const replaceLists = (next: Lists) => {
+    latest.current = next;
+    setLists(next);
+  };
+
+  // Live sync: every device signed in to the same parent account sees changes within a second.
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    let unsubscribeDoc: (() => void) | null = null;
+    const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (currentUser) {
-        loadData(currentUser.uid);
-      } else {
-        setKids([]);
-        setTasks([]);
-        setCompletions([]);
+      unsubscribeDoc?.();
+      unsubscribeDoc = null;
+      if (!currentUser) {
+        replaceLists(EMPTY);
+        return;
       }
+      unsubscribeDoc = onSnapshot(
+        doc(db, "parents", currentUser.uid),
+        (snap) => replaceLists(toLists(snap.exists() ? snap.data() : {})),
+        (error) => console.error("Error syncing data:", error),
+      );
     });
-    return unsubscribe;
+    return () => {
+      unsubscribeDoc?.();
+      unsubscribeAuth();
+    };
   }, []);
-
-  const loadData = async (userId: string) => {
-    try {
-      const docRef = doc(db, "parents", userId);
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const loadedKids = (data.kids || []).map((kid: any, idx: number) => {
-          const id = kid?.id || `kid-${idx}`;
-          const name =
-            typeof kid?.name === "string" && kid.name.trim().length > 0
-              ? kid.name.trim()
-              : `Kid ${idx + 1}`;
-          if (!kid?.name) {
-            console.warn(`Missing kid name for record ${id}; using fallback '${name}'`);
-          }
-          return {
-            id,
-            name,
-            avatar:
-              typeof kid?.avatar === "string" && kid.avatar.trim().length > 0
-                ? kid.avatar
-                : "🧒",
-            pin: typeof kid?.pin === "string" ? kid.pin : "",
-          };
-        });
-
-        setKids(loadedKids);
-        setTasks(data.tasks || []);
-        setCompletions(data.completions || []);
-        setCompetitions(data.competitions || []);
-      }
-    } catch (error) {
-      console.error("Error loading data:", error);
-    }
-  };
-
-  const saveData = async (
-    userId: string,
-    data: {
-      kids?: Kid[];
-      tasks?: Task[];
-      completions?: Completion[];
-      competitions?: Competition[];
-    },
-  ) => {
-    try {
-      // Clean the data to remove undefined values that Firestore doesn't accept
-      const cleanData: any = {};
-
-      if (data.kids) {
-        cleanData.kids = data.kids;
-      }
-      if (data.tasks) {
-        cleanData.tasks = data.tasks;
-      }
-      if (data.completions) {
-        cleanData.completions = data.completions.map((completion) => {
-          const cleaned: any = { ...completion };
-          // Remove undefined values
-          Object.keys(cleaned).forEach((key) => {
-            if (cleaned[key] === undefined) {
-              delete cleaned[key];
-            }
-          });
-          return cleaned;
-        });
-      }
-      if (data.competitions) {
-        cleanData.competitions = data.competitions;
-      }
-
-      const docRef = doc(db, "parents", userId);
-      await setDoc(docRef, cleanData, { merge: true });
-    } catch (error) {
-      console.error("Error saving data:", error);
-    }
-  };
 
   const getActiveUserId = () => user?.uid || auth.currentUser?.uid || null;
 
-  function addKid(k: Omit<Kid, "id">) {
-    const id = Date.now().toString();
-    const newKid = { id, ...k };
-    setKids((s) => {
-      const updated = [...s, newKid];
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { kids: updated });
-      return updated;
+  /**
+   * Apply `changes` locally right away, then save them. Online, the same changes are re-applied
+   * inside a transaction to the latest server copy, so another device's edits are never
+   * overwritten. Offline (transactions need a connection), fall back to saving this device's copy.
+   */
+  function mutate(changes: Changes) {
+    replaceLists(applyChanges(latest.current, changes));
+    const uid = getActiveUserId();
+    if (!uid) return Promise.resolve();
+    const ref = doc(db, "parents", uid);
+    const keys = Object.keys(changes) as ListName[];
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const server = applyChanges(toLists(snap.exists() ? snap.data() : {}), changes);
+      tx.set(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, server[k]]))), { merge: true });
+    }).catch((error) => {
+      console.warn("Transaction failed, saving local copy instead:", error);
+      const local = latest.current;
+      return setDoc(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, local[k]]))), {
+        merge: true,
+      }).catch((err) => console.error("Error saving data:", err));
     });
+  }
+
+  const newId = () => Date.now().toString() + "-" + Math.random().toString(36).slice(2, 8);
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  function addKid(k: Omit<Kid, "id">) {
+    const newKid = { id: Date.now().toString(), ...k };
+    mutate({ kids: (s) => [...s, newKid] });
   }
 
   function updateKid(updatedKid: Kid) {
-    setKids((s) => {
-      const next = s.map((kid) =>
-        kid.id === updatedKid.id ? updatedKid : kid,
-      );
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { kids: next });
-      return next;
-    });
+    mutate({ kids: (s) => s.map((kid) => (kid.id === updatedKid.id ? updatedKid : kid)) });
   }
 
   function removeKid(id: string) {
-    setKids((s) => {
-      const updated = s.filter((kid) => kid.id !== id);
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { kids: updated });
-      return updated;
-    });
-    setCompletions((s) => {
-      const updated = s.filter((completion) => completion.kidId !== id);
-      if (user) saveData(user.uid, { completions: updated });
-      return updated;
+    mutate({
+      kids: (s) => s.filter((kid) => kid.id !== id),
+      completions: (s) => s.filter((completion) => completion.kidId !== id),
     });
   }
 
@@ -228,166 +233,74 @@ export function KidProvider({ children }: { children: ReactNode }) {
   }
 
   function addTask(t: { title: string; subtasks: NewSubtask[] }) {
-    const id = Date.now().toString();
     const subtasks = t.subtasks.map((st) => ({
       ...st,
       id: Date.now().toString() + "-" + Math.random().toString(36).slice(2, 7),
     }));
-    const newTask = { id, title: t.title, subtasks };
-    setTasks((s) => {
-      const updated = [...s, newTask];
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { tasks: updated });
-      return updated;
-    });
+    const newTask = { id: Date.now().toString(), title: t.title, subtasks };
+    mutate({ tasks: (s) => [...s, newTask] });
   }
 
   function updateTask(updatedTask: Task) {
-    setTasks((s) => {
-      const next = s.map((task) => (task.id === updatedTask.id ? updatedTask : task));
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { tasks: next });
-      return next;
-    });
+    mutate({ tasks: (s) => s.map((task) => (task.id === updatedTask.id ? updatedTask : task)) });
   }
 
   function removeTask(id: string) {
-    setTasks((s) => {
-      const next = s.filter((task) => task.id !== id);
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { tasks: next });
-      return next;
-    });
-    setCompletions((s) => {
-      const next = s.filter((completion) => completion.taskId !== id);
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: next });
-      return next;
+    mutate({
+      tasks: (s) => s.filter((task) => task.id !== id),
+      completions: (s) => s.filter((completion) => completion.taskId !== id),
     });
   }
 
+  const isSameToday = (c: Completion, kidId: string, taskId: string, subtaskId: string, day: string) =>
+    c.kidId === kidId && c.taskId === taskId && c.subtaskId === subtaskId && c.date === day;
+
   function hasCompletedToday(kidId: string, taskId: string, subtaskId: string) {
-    const today = new Date().toISOString().slice(0, 10);
-    return completions.some(
-      (c) =>
-        c.kidId === kidId &&
-        c.taskId === taskId &&
-        c.subtaskId === subtaskId &&
-        c.date === today,
-    );
+    const day = today();
+    return completions.some((c) => isSameToday(c, kidId, taskId, subtaskId, day));
   }
 
   function toggleCompletion(kidId: string, taskId: string, subtaskId: string) {
-    const today = new Date().toISOString().slice(0, 10);
-    const exists = completions.find(
-      (c) =>
-        c.kidId === kidId &&
-        c.taskId === taskId &&
-        c.subtaskId === subtaskId &&
-        c.date === today,
-    );
-    if (exists) {
+    const day = today();
+    if (latest.current.completions.some((c) => isSameToday(c, kidId, taskId, subtaskId, day))) {
       return { added: false, message: "Already completed today" };
     }
-    const cid =
-      Date.now().toString() + "-" + Math.random().toString(36).slice(2, 8);
-    setCompletions((s) => {
-      const updated = [
-        ...s,
-        { id: cid, kidId, taskId, subtaskId, date: today },
-      ];
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: updated });
-      return updated;
+    const completion = { id: newId(), kidId, taskId, subtaskId, date: day };
+    // Re-check against the server copy too, so two devices can't award the same task twice.
+    mutate({
+      completions: (s) =>
+        s.some((c) => isSameToday(c, kidId, taskId, subtaskId, day)) ? s : [...s, completion],
     });
     return { added: true };
   }
 
   function removeCompletion(kidId: string, taskId: string, subtaskId: string) {
-    const today = new Date().toISOString().slice(0, 10);
-    setCompletions((s) => {
-      const updated = s.filter(
-        (c) =>
-          !(
-            c.kidId === kidId &&
-            c.taskId === taskId &&
-            c.subtaskId === subtaskId &&
-            c.date === today
-          ),
-      );
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: updated });
-      return updated;
-    });
+    const day = today();
+    mutate({ completions: (s) => s.filter((c) => !isSameToday(c, kidId, taskId, subtaskId, day)) });
   }
 
   async function updateCompletion(completionId: string, updates: Partial<Completion>) {
-    setCompletions((s) => {
-      const updated = s.map((completion) =>
-        completion.id === completionId ? { ...completion, ...updates } : completion,
-      );
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: updated });
-      return updated;
+    await mutate({
+      completions: (s) => s.map((c) => (c.id === completionId ? { ...c, ...updates } : c)),
     });
   }
 
   function addBonus(kidId: string, stars: number, reason?: string) {
-    const id =
-      Date.now().toString() + "-" + Math.random().toString(36).slice(2, 8);
-    const today = new Date().toISOString().slice(0, 10);
+    const id = newId();
     const subtaskId = "bonus-" + id;
-    setCompletions((s) => {
-      const updated = [
-        ...s,
-        {
-          id,
-          kidId,
-          taskId: "__bonus__",
-          subtaskId,
-          date: today,
-          stars,
-          reason,
-          isBonus: true,
-        },
-      ];
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: updated });
-      return updated;
-    });
+    const bonus: Completion = { id, kidId, taskId: "__bonus__", subtaskId, date: today(), stars, reason, isBonus: true };
+    mutate({ completions: (s) => [...s, bonus] });
     return { id: subtaskId };
   }
 
-  function addPenalty(
-    kidId: string,
-    stars: number,
-    reason?: string,
-    taskId?: string,
-  ) {
+  function addPenalty(kidId: string, stars: number, reason?: string, taskId?: string) {
     // stars should be positive number representing deduction
-    const id =
-      Date.now().toString() + "-" + Math.random().toString(36).slice(2, 8);
-    const today = new Date().toISOString().slice(0, 10);
+    const id = newId();
     const subtaskId = "penalty-" + id;
-    const tId = taskId || "__penalty__";
-    setCompletions((s) => {
-      const updated = [
-        ...s,
-        {
-          id,
-          kidId,
-          taskId: tId,
-          subtaskId,
-          date: today,
-          stars,
-          reason,
-          isPenalty: true,
-        },
-      ];
-      const uid = getActiveUserId();
-      if (uid) saveData(uid, { completions: updated });
-      return updated;
-    });
+    const penalty: Completion = {
+      id, kidId, taskId: taskId || "__penalty__", subtaskId, date: today(), stars, reason, isPenalty: true,
+    };
+    mutate({ completions: (s) => [...s, penalty] });
     return { id: subtaskId };
   }
 
@@ -466,16 +379,10 @@ export function KidProvider({ children }: { children: ReactNode }) {
       ...(runnerUp && { secondPlace: { kidId: runnerUp.kidId, name: runnerUp.name } }),
     };
 
-    setCompetitions((prev) => [...prev, competition]);
-    setCompletions([]);
-
-    const uid = getActiveUserId();
-    if (uid) {
-      saveData(uid, {
-        competitions: [...competitions, competition],
-        completions: [],
-      });
-    }
+    mutate({
+      competitions: (s) => [...s, competition],
+      completions: () => [],
+    });
   }
 
   return (

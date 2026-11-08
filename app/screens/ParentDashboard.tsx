@@ -1,8 +1,10 @@
 import { auth, db } from "@/lib/firebase/config";
-import { router, useLocalSearchParams } from "expo-router";
+import { usePreventRemove } from "@react-navigation/native";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   LayoutAnimation,
@@ -16,7 +18,7 @@ import {
   View,
 } from "react-native";
 
-import { Avatar, ModalBackdrop, Text } from "@/components/ui";
+import { Avatar, Dialog, ModalBackdrop, Text } from "@/components/ui";
 import { colors, palette, radii, shadows, spacing } from "@/constants/theme";
 import AvatarPicker from "../components/AvatarPicker";
 import ScreenHeader from "../components/ScreenHeader";
@@ -53,12 +55,13 @@ export default function ParentDashboard() {
   const [pin, setPin] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [subtasks, setSubtasks] = useState<{ title: string; stars: string }[]>([
-    { title: t("dash.subtask_n", { n: 1 }), stars: "1" },
+    { title: "", stars: "1" },
   ]);
 
   const { from } = useLocalSearchParams();
-  const [authModalVisible, setAuthModalVisible] = useState(false);
-  const [requiresAuth, setRequiresAuth] = useState(false);
+  // Decided on the very first render (not in an effect) so the dashboard is
+  // never usable, even for a moment, before the passcode lock covers it.
+  const requiresAuth = from === "index";
   const [parentPinInput, setParentPinInput] = useState("");
   const [setupPin, setSetupPin] = useState("");
   const [setupConfirmPin, setSetupConfirmPin] = useState("");
@@ -152,8 +155,9 @@ export default function ParentDashboard() {
       return;
     }
 
-    const cleaned = subtasks.map((s) => ({
-      title: s.title.trim() || "Subtask",
+    // Blank steps get the same name the placeholder showed ("Subtask 1", ...).
+    const cleaned = subtasks.map((s, i) => ({
+      title: s.title.trim() || t("dash.subtask_n", { n: i + 1 }),
       stars: Number(s.stars) || 1,
     }));
 
@@ -169,7 +173,7 @@ export default function ParentDashboard() {
 
     addTask({ title: finalTitle, subtasks: cleaned });
     setTaskTitle("");
-    setSubtasks([{ title: t("dash.subtask_n", { n: 1 }), stars: "1" }]);
+    setSubtasks([{ title: "", stars: "1" }]);
     setTaskModalVisible(false);
   }
 
@@ -196,7 +200,7 @@ export default function ParentDashboard() {
       id:
         original?.subtasks[index]?.id ??
         Date.now().toString() + "-" + Math.random().toString(36).slice(2, 7),
-      title: s.title.trim() || "Subtask",
+      title: s.title.trim() || t("dash.subtask_n", { n: index + 1 }),
       stars: Number(s.stars) || 1,
     }));
 
@@ -253,13 +257,13 @@ export default function ParentDashboard() {
       }
     };
 
-    setRequiresAuth(from === "index");
     loadParentPin();
   }, [from]);
 
-  useEffect(() => {
-    setAuthModalVisible(requiresAuth && !authenticated && !parentPinLoading);
-  }, [authenticated, parentPinLoading, requiresAuth]);
+  // The lock covers the screen at once; the PIN form inside it appears as
+  // soon as the saved PIN has loaded (a spinner shows until then).
+  const locked = requiresAuth && !authenticated;
+  const authModalVisible = locked && !parentPinLoading;
 
   useEffect(() => {
     if (authModalVisible) {
@@ -276,6 +280,31 @@ export default function ParentDashboard() {
     }
   }, []);
 
+  // Leaving the dashboard with no kids or no tasks: remind the parent to finish
+  // setting up (many users don't realise the app needs both). They can add now,
+  // or tap "Later" and the back navigation carries on.
+  const navigation = useNavigation();
+  const [setupPrompt, setSetupPrompt] = useState<{ action: any } | null>(null);
+  const isUnlocked = !requiresAuth || authenticated;
+  const setupIncomplete = kids.length === 0 || tasks.length === 0;
+  usePreventRemove(
+    isUnlocked && !parentPinLoading && setupIncomplete && setupPrompt === null,
+    ({ data }) => setSetupPrompt({ action: data.action }),
+  );
+
+  function skipSetupPrompt() {
+    const action = setupPrompt?.action;
+    // Keep setupPrompt set while dispatching so the guard above stays off.
+    if (action) navigation.dispatch(action);
+    else setSetupPrompt(null);
+  }
+
+  function acceptSetupPrompt() {
+    setSetupPrompt(null);
+    if (kids.length === 0) setModalVisible(true);
+    else setTaskModalVisible(true);
+  }
+
   function verifyParentPin() {
     if (!parentPin) {
       return;
@@ -283,7 +312,6 @@ export default function ParentDashboard() {
 
     if (parentPinInput === parentPin) {
       setAuthenticated(true);
-      setAuthModalVisible(false);
       setParentPinInput("");
     } else {
       Alert.alert(t("dash.wrong_pin"), t("dash.wrong_pin_msg"));
@@ -312,7 +340,6 @@ export default function ParentDashboard() {
       );
       setParentPin(setupPin);
       setAuthenticated(true);
-      setAuthModalVisible(false);
       setResetPinModalVisible(false);
       setSetupPin("");
       setSetupConfirmPin("");
@@ -832,7 +859,7 @@ export default function ParentDashboard() {
               <TouchableOpacity
                 style={[styles.btn, { backgroundColor: "#6C63FF" }]}
                 onPress={() =>
-                  setSubtasks((prev) => [...prev, { title: t("dash.subtask_n", { n: prev.length + 1 }), stars: "1" }])
+                  setSubtasks((prev) => [...prev, { title: "", stars: "1" }])
                 }
               >
                 <Text style={styles.btnText}>{t("dash.add_subtask")}</Text>
@@ -849,7 +876,7 @@ export default function ParentDashboard() {
                   onPress={() => {
                     setTaskModalVisible(false);
                     setTaskTitle("");
-                    setSubtasks([{ title: t("dash.subtask_n", { n: 1 }), stars: "1" }]);
+                    setSubtasks([{ title: "", stars: "1" }]);
                   }}
                 >
                   <Text style={[styles.btnText, { color: "#000" }]}>{t("dash.cancel")}</Text>
@@ -1178,7 +1205,7 @@ export default function ParentDashboard() {
               <TouchableOpacity
                 style={[styles.btn, { marginTop: 8, backgroundColor: "#007bff" }]}
                 onPress={() => {
-                  const updated = [...editSubtasks, { title: "Subtask", stars: "1" }];
+                  const updated = [...editSubtasks, { title: "", stars: "1" }];
                   setEditSubtasks(updated);
                 }}
               >
@@ -1202,10 +1229,51 @@ export default function ParentDashboard() {
           </ModalBackdrop>
         </Modal>
       </ScrollView>
+      {/* Inline (not a native Modal) so the Add Kid / Add Task modal can open
+          right after it closes without iOS refusing a second presentation. */}
+      <Dialog
+        inline
+        visible={setupPrompt !== null}
+        onClose={() => setSetupPrompt(null)}
+        title={
+          kids.length === 0 && tasks.length === 0
+            ? t("dash.setup_title_both")
+            : kids.length === 0
+              ? t("dash.setup_title_kids")
+              : t("dash.setup_title_tasks")
+        }
+        subtitle={
+          kids.length === 0 && tasks.length === 0
+            ? t("dash.setup_msg_both")
+            : kids.length === 0
+              ? t("dash.setup_msg_kids")
+              : t("dash.setup_msg_tasks")
+        }
+        actions={[
+          { label: t("dash.setup_later"), variant: "subtle", onPress: skipSetupPrompt },
+          {
+            label: kids.length === 0 ? t("dash.add_kid") : t("dash.add_task"),
+            onPress: acceptSetupPrompt,
+          },
+        ]}
+      />
       {/* The PIN prompt is an in-screen overlay, not a <Modal>: presenting a Modal
           while this screen is still sliding in can freeze the app on iOS. */}
+      {locked && !authModalVisible && (
+        <ModalBackdrop style={[StyleSheet.absoluteFill, styles.lockBackdrop]}>
+          <View style={[styles.modalCard, styles.lockLoadingCard]}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <TouchableOpacity
+              style={[styles.btn, { alignSelf: "stretch", backgroundColor: "#ccc" }]}
+              onPress={() => router.back()}
+            >
+              <Text style={[styles.btnText, { color: "#000" }]}>{t("dash.back")}</Text>
+            </TouchableOpacity>
+          </View>
+        </ModalBackdrop>
+      )}
       {authModalVisible && (
-        <ModalBackdrop style={StyleSheet.absoluteFill}>
+        <ModalBackdrop style={[StyleSheet.absoluteFill, styles.lockBackdrop]}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
               {parentPin ? t("dash.enter_access_code") : t("dash.set_access_code")}
@@ -1416,6 +1484,9 @@ const styles = StyleSheet.create({
     borderRadius: radii.xl,
     ...shadows.lg,
   },
+  // Opaque so kids' names and stars aren't visible behind the passcode prompt.
+  lockBackdrop: { backgroundColor: colors.bg },
+  lockLoadingCard: { alignItems: "center", paddingVertical: spacing["2xl"] },
   modalTitle: { fontSize: 20, fontWeight: "800", marginBottom: spacing.md, color: colors.text },
   fieldLabel: { fontSize: 13, fontWeight: "700", color: colors.textMuted, marginBottom: spacing.xs },
   input: {
