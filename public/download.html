@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download StarBo</title>
+  <meta name="description" content="Get StarBo – Kids Tasks & Stars on the App Store or Google Play.">
+  <meta property="og:title" content="Download StarBo">
+  <meta property="og:description" content="A fun task and reward tracker that motivates kids with stars.">
+  <meta property="og:image" content="/starbo-icon.png">
+  <link rel="icon" href="/starbo-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script>
+    (function () {
+      var IOS = "https://apps.apple.com/ae/app/bstar-kids-tasks-stars/id6824830284";
+      var ANDROID = "https://play.google.com/store/apps/details?id=com.mi.bstar&hl=en";
+      var ua = navigator.userAgent || navigator.vendor || "";
+      // iPadOS 13+ reports itself as Mac; detect via touch support.
+      var isIOS = /iPad|iPhone|iPod/i.test(ua) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      var isAndroid = /android/i.test(ua);
+      if (isIOS) window.location.replace(IOS);
+      else if (isAndroid) window.location.replace(ANDROID);
+    })();
+  </script>
+  <style>
+    .center { text-align:center; }
+    .icon { width:96px; height:96px; border-radius:22px; margin:8px auto 12px; display:block; }
+    .buttons { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; margin:24px 0; }
+    .btn { display:inline-block; padding:12px 20px; border-radius:12px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; min-width:180px; }
+    .qr { width:200px; height:200px; margin:16px auto 0; display:block; background:#fff; padding:8px; border-radius:12px; }
+  </style>
+</head>
+<body>
+<main class="center">
+  <img class="icon" src="/starbo-icon.png" alt="StarBo">
+  <h1>Get StarBo ⭐</h1>
+  <p class="muted">A fun task and reward tracker that motivates kids with stars.</p>
+  <div class="buttons">
+    <a class="btn" href="https://apps.apple.com/ae/app/bstar-kids-tasks-stars/id6824830284">Download on the App Store</a>
+    <a class="btn" href="https://play.google.com/store/apps/details?id=com.mi.bstar&hl=en">Get it on Google Play</a>
+  </div>
+  <p class="muted">Or scan with your phone:</p>
+  <img class="qr" src="/download-qr.png" alt="QR code to download StarBo">
+</main>
+</body>
+</html>

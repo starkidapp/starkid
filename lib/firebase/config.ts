@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth, initializeAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
+import { getFunctions } from "firebase/functions";
 import { Platform } from "react-native";
 
 declare const require: any;
@@ -42,3 +43,6 @@ export const auth =
 
 export const db = getFirestore(app);
 
+/** Must match REGION in functions/src/index.ts. */
+export const FUNCTIONS_REGION = "us-central1";
+export const functions = getFunctions(app, FUNCTIONS_REGION);

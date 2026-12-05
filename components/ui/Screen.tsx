@@ -1,7 +1,6 @@
 import { ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   ScrollViewProps,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
 } from 'react-native';
 import { Edge, SafeAreaView } from 'react-native-safe-area-context';
 import { colors, spacing } from '@/constants/theme';
+import { useKeyboardAwareScroll } from './useKeyboardAwareScroll';
 
 export interface ScreenProps {
   children: ReactNode;
@@ -52,16 +52,34 @@ export function Screen({
     ? { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg }
     : null;
 
+  const keyboard = useKeyboardAwareScroll();
+  // On Android a scrolling screen handles the keyboard itself (see the hook);
+  // KeyboardAvoidingView still covers iOS and non-scrolling screens.
+  const manualKeyboard = scroll && keyboard.enabled;
+  const customBottom = StyleSheet.flatten(contentContainerStyle)?.paddingBottom;
+  const basePaddingBottom =
+    typeof customBottom === 'number' ? customBottom : padded ? spacing.lg : 0;
+
   const body = scroll ? (
     <ScrollView
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      scrollEventThrottle={16}
       {...scrollProps}
+      ref={keyboard.scrollRef}
+      onScroll={(e) => {
+        keyboard.onScroll(e);
+        scrollProps?.onScroll?.(e);
+      }}
       style={styles.flex}
       contentContainerStyle={[
         contentPadding,
         center && styles.centerContent,
         contentContainerStyle,
+        // Lets the content scroll clear of the keyboard while it is open.
+        keyboard.keyboardPadding > 0 && {
+          paddingBottom: basePaddingBottom + keyboard.keyboardPadding,
+        },
       ]}
     >
       {children}
@@ -81,9 +99,12 @@ export function Screen({
 
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: background }, style]} edges={resolvedEdges}>
+      {/* Android runs edge-to-edge, so the window no longer resizes for the
+          keyboard; pad on both platforms so inputs stay visible. */}
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
+        enabled={!manualKeyboard}
       >
         {body}
       </KeyboardAvoidingView>

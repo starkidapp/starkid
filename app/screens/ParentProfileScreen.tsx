@@ -2,7 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { AppText, Button, Card, Dialog, Screen, TextField } from "@/components/ui";
 import { colors, palette, radii, spacing } from "@/constants/theme";
 import { auth, db } from "@/lib/firebase/config";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { deleteAccountWithWhatsApp, sendWhatsAppCode, whatsappErrorMessage } from "@/lib/whatsappAuth";
 import {
   EmailAuthProvider,
   deleteUser,
@@ -13,7 +14,7 @@ import {
 import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
 import { friendlyErrorMessage } from "../utils/errorUtils";
 import { alertNetworkError, checkInternet, isNetworkError } from "../utils/netUtils";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, Pressable, StyleSheet, View } from "react-native";
 import ScreenHeader from "../components/ScreenHeader";
 import { useKids } from "../context/KidContext";
@@ -57,6 +58,24 @@ export default function ParentProfileScreen() {
   const [kidPins, setKidPins] = useState<Record<string, string>>({});
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
+  // WhatsApp: the verified number on the account (set by the server), and whether the
+  // parent also has a password (WhatsApp-only parents don't).
+  const [linkedPhone, setLinkedPhone] = useState<string | null>(auth.currentUser?.phoneNumber ?? null);
+  const hasPassword = !!auth.currentUser?.providerData.some((p) => p.providerId === "password");
+  const [deleteCode, setDeleteCode] = useState("");
+  const [deleteCodeSent, setDeleteCodeSent] = useState(false);
+
+  // Coming back from linking a number: pick up the new number.
+  useFocusEffect(
+    useCallback(() => {
+      const user = auth.currentUser;
+      if (!user) return;
+      user
+        .reload()
+        .then(() => setLinkedPhone(auth.currentUser?.phoneNumber ?? null))
+        .catch(() => {});
+    }, []),
+  );
   const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
@@ -285,6 +304,50 @@ export default function ParentProfileScreen() {
   const closeDeleteModal = () => {
     setDeleteModalVisible(false);
     setDeletePassword("");
+    setDeleteCode("");
+    setDeleteCodeSent(false);
+  };
+
+  /** WhatsApp-only parents confirm deleting their account with a code instead of a password. */
+  const sendDeleteCode = async () => {
+    if (!linkedPhone || !(await checkInternet())) return;
+    showLoading();
+    try {
+      await sendWhatsAppCode(linkedPhone);
+      setDeleteCodeSent(true);
+      showToast(t("whatsapp.code_sent", { phone: linkedPhone }));
+    } catch (error: any) {
+      if (isNetworkError(error)) alertNetworkError();
+      else Alert.alert(t("whatsapp.error_title"), whatsappErrorMessage(error));
+    } finally {
+      hideLoading();
+    }
+  };
+
+  const deleteAccountByWhatsApp = async () => {
+    if (!linkedPhone) return;
+    if (deleteCode.length !== 6) {
+      Alert.alert(t("whatsapp.error_title"), t("whatsapp.err_code_invalid"));
+      return;
+    }
+    if (!(await checkInternet())) return;
+    setDeletingAccount(true);
+    showLoading();
+    try {
+      await deleteAccountWithWhatsApp(linkedPhone, deleteCode);
+      // The server deleted the account; drop this device's session too.
+      await signOut(auth).catch(() => {});
+      closeDeleteModal();
+      showToast(t("profile.account_deleted"));
+      router.replace("/screens/LoginScreen");
+    } catch (error: any) {
+      console.error("Account deletion failed:", error);
+      if (isNetworkError(error)) alertNetworkError();
+      else Alert.alert(t("profile.delete_failed"), whatsappErrorMessage(error));
+    } finally {
+      setDeletingAccount(false);
+      hideLoading();
+    }
   };
 
   const deleteAccount = async () => {
@@ -352,7 +415,7 @@ export default function ParentProfileScreen() {
           </View>
           <AppText variant="heading">{t("profile.title")}</AppText>
           <AppText variant="caption" color="textMuted">
-            {email}
+            {email || linkedPhone}
           </AppText>
         </View>
 
@@ -367,7 +430,9 @@ export default function ParentProfileScreen() {
             placeholder={t("profile.parent_name_placeholder")}
             leftIcon="person-outline"
           />
-          <TextField label={t("profile.email")} value={email} editable={false} leftIcon="mail-outline" />
+          {email ? (
+            <TextField label={t("profile.email")} value={email} editable={false} leftIcon="mail-outline" />
+          ) : null}
           <Button
             title={savingParentName ? t("profile.saving") : t("profile.save_profile")}
             onPress={saveParentName}
@@ -377,6 +442,40 @@ export default function ParentProfileScreen() {
           />
         </Card>
 
+        <Card style={styles.card}>
+          <AppText variant="subtitle" style={styles.cardTitle}>
+            {t("whatsapp.card_title")}
+          </AppText>
+          {linkedPhone ? (
+            <View style={styles.waRow}>
+              <Ionicons name="logo-whatsapp" size={22} color="#0B7A3E" />
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong">{linkedPhone}</AppText>
+                <AppText variant="caption" color="textMuted">
+                  {t("whatsapp.linked_msg")}
+                </AppText>
+              </View>
+              <Ionicons name="checkmark-circle" size={22} color={palette.success} />
+            </View>
+          ) : (
+            <>
+              <AppText variant="caption" color="textMuted">
+                {t("whatsapp.link_msg")}
+              </AppText>
+              <Button
+                title={t("whatsapp.link_button")}
+                variant="whatsapp"
+                leftIcon="logo-whatsapp"
+                onPress={() =>
+                  router.push({ pathname: "/screens/WhatsAppAuthScreen", params: { purpose: "link" } })
+                }
+                fullWidth
+              />
+            </>
+          )}
+        </Card>
+
+        {hasPassword ? (
         <Card style={styles.card}>
           <AppText variant="subtitle" style={styles.cardTitle}>
             {t("profile.change_password")}
@@ -414,6 +513,7 @@ export default function ParentProfileScreen() {
             fullWidth
           />
         </Card>
+        ) : null}
 
         <Card style={styles.card}>
           <AppText variant="subtitle" style={styles.cardTitle}>
@@ -509,22 +609,42 @@ export default function ParentProfileScreen() {
         subtitle={t("profile.delete_account_msg")}
         actions={[
           { label: t("profile.cancel"), variant: "ghost", onPress: closeDeleteModal },
-          {
-            label: t("profile.delete"),
-            variant: "danger",
-            onPress: deleteAccount,
-            loading: deletingAccount,
-          },
+          hasPassword || deleteCodeSent
+            ? {
+                label: t("profile.delete"),
+                variant: "danger",
+                onPress: hasPassword ? deleteAccount : deleteAccountByWhatsApp,
+                loading: deletingAccount,
+              }
+            : { label: t("whatsapp.send_code"), variant: "danger", onPress: sendDeleteCode },
         ]}
       >
-        <TextField
-          label={t("profile.confirm_password")}
-          value={deletePassword}
-          onChangeText={setDeletePassword}
-          placeholder={t("profile.password")}
-          secureToggle
-          leftIcon="lock-closed-outline"
-        />
+        {hasPassword ? (
+          <TextField
+            label={t("profile.confirm_password")}
+            value={deletePassword}
+            onChangeText={setDeletePassword}
+            placeholder={t("profile.password")}
+            secureToggle
+            leftIcon="lock-closed-outline"
+          />
+        ) : deleteCodeSent ? (
+          <TextField
+            label={t("whatsapp.code_label")}
+            value={deleteCode}
+            onChangeText={(v) => setDeleteCode(v.replace(/\D/g, "").slice(0, 6))}
+            placeholder="123456"
+            keyboardType="number-pad"
+            autoComplete="one-time-code"
+            textContentType="oneTimeCode"
+            maxLength={6}
+            leftIcon="key-outline"
+          />
+        ) : (
+          <AppText variant="body" color="textMuted">
+            {t("whatsapp.delete_confirm_msg", { phone: linkedPhone ?? "" })}
+          </AppText>
+        )}
       </Dialog>
 
       <Dialog
@@ -569,6 +689,7 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: 34 },
   card: { gap: spacing.xs },
+  waRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   cardTitle: { marginBottom: spacing.sm },
   cardHint: { marginBottom: spacing.md },
   kidRow: {

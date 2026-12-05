@@ -6,16 +6,24 @@ import { DevSettings, I18nManager } from 'react-native';
 
 import ar from './locales/ar.json';
 import en from './locales/en.json';
+import ml from './locales/ml.json';
 
-export type AppLocale = 'en' | 'ar';
+export type AppLocale = 'en' | 'ar' | 'ml';
+
+const SUPPORTED: AppLocale[] = ['en', 'ar', 'ml'];
+
+function toAppLocale(code: string | null | undefined): AppLocale {
+  const base = (code || '').split('-')[0] as AppLocale;
+  return SUPPORTED.includes(base) ? base : 'en';
+}
 
 const STORAGE_KEY = 'app.locale';
 
-const i18n = new I18n({ en, ar }, { defaultLocale: 'en' });
+const i18n = new I18n({ en, ar, ml }, { defaultLocale: 'en' });
 
 // Detect device locale (overridden by the saved choice in loadSavedLocale)
 const deviceLocale = getLocales()?.[0]?.languageCode || 'en';
-i18n.locale = deviceLocale === 'ar' ? 'ar' : 'en';
+i18n.locale = toAppLocale(deviceLocale);
 i18n.defaultLocale = 'en';
 i18n.enableFallback = true;
 
@@ -24,7 +32,7 @@ export function t(key: string, params?: Record<string, any>) {
 }
 
 export function currentLocale(): AppLocale {
-  return i18n.locale.startsWith('ar') ? 'ar' : 'en';
+  return toAppLocale(i18n.locale);
 }
 
 export function isRTL() {
@@ -47,7 +55,7 @@ function applyDirection(locale: string) {
 export async function loadSavedLocale() {
   try {
     const saved = await AsyncStorage.getItem(STORAGE_KEY);
-    if (saved === 'en' || saved === 'ar') i18n.locale = saved;
+    if (saved && SUPPORTED.includes(saved as AppLocale)) i18n.locale = saved;
   } catch (error) {
     console.warn('Failed loading saved locale', error);
   }

@@ -1,4 +1,5 @@
 import { auth, db } from "@/lib/firebase/config";
+import { t } from "@/lib/i18n";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
 import {
@@ -14,7 +15,23 @@ export type Kid = { id: string; name: string; avatar: string; pin: string };
 
 export type Subtask = { id: string; title: string; stars: number };
 export type NewSubtask = { title: string; stars: number };
-export type Task = { id: string; title: string; subtasks: Subtask[] };
+export type Task = {
+  id: string;
+  title: string;
+  subtasks: Subtask[];
+  /** Spin-wheel reward: finishing every step on `days` days in a row earns one spin. */
+  spin?: TaskSpin;
+};
+
+/** Spin reward on a task. `kidIds` missing = every kid; otherwise only those kids earn spins. */
+export type TaskSpin = { days: number; kidIds?: string[] };
+
+/** Days in a row this kid needs on this task to earn a spin, or null when it gives them none. */
+export function spinDaysFor(task: Task, kidId: string): number | null {
+  if (!task.spin) return null;
+  if (task.spin.kidIds && !task.spin.kidIds.includes(kidId)) return null;
+  return task.spin.days;
+}
 
 export type Completion = {
   id: string;
@@ -49,14 +66,16 @@ type KidContextType = {
   updateKid: (kid: Kid) => void;
   removeKid: (id: string) => void;
   getKidById: (id: string) => Kid | undefined;
-  addTask: (task: { title: string; subtasks: NewSubtask[] }) => void;
+  addTask: (task: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin }) => void;
+  /** Turn one task's spin reward on or off for one kid (on = 1 day unless the task has a rule). */
+  setTaskSpinForKid: (taskId: string, kidId: string, on: boolean) => void;
   updateTask: (task: Task) => void;
   removeTask: (id: string) => void;
   toggleCompletion: (
     kidId: string,
     taskId: string,
     subtaskId: string,
-  ) => { added: boolean; message?: string };
+  ) => { added: boolean; message?: string; spinEarned?: boolean };
   getKidStars: (kidId: string) => number;
   removeCompletion: (kidId: string, taskId: string, subtaskId: string) => void;
   updateCompletion: (completionId: string, updates: Partial<Completion>) => Promise<void>;
@@ -76,7 +95,108 @@ type KidContextType = {
     subtaskId: string,
   ) => boolean;
   resetCompetition: () => void;
+  /** Every prize won on the spin wheel, oldest first. */
+  spins: SpinWin[];
+  /** The prizes on this kid's wheel (the ready-made wheel until a parent edits it). */
+  getWheel: (kidId: string) => Prize[];
+  saveWheel: (kidId: string, prizes: Prize[]) => void;
+  isDailySpinOn: (kidId: string) => boolean;
+  setDailySpin: (kidId: string, on: boolean) => void;
+  /** The kid already earned today's daily spin (used or not). */
+  hasDailySpinToday: (kidId: string) => boolean;
+  /** Spins this kid has earned but not used yet, oldest first. */
+  getAvailableSpins: (kidId: string) => SpinCredit[];
+  /** How far the kid is toward the next spin from this task (tasks with a spin reward only). */
+  getSpinProgress: (kidId: string, task: Task) => SpinProgress;
+  /**
+   * Use one earned spin and save the prize. Star prizes are added to the kid's stars right
+   * away; other prizes wait for a parent to mark them given.
+   */
+  recordSpin: (kidId: string, prize: Prize, starReason: string) => void;
+  markPrizeGiven: (spinId: string) => void;
 };
+
+export const SPIN_TASK_ID = "__spin__";
+
+export type PrizeType = "stars" | "treat" | "screen" | "privilege" | "together" | "skip";
+export type PrizeChance = "common" | "uncommon" | "rare";
+export type Prize = {
+  id: string;
+  emoji: string;
+  name: string;
+  type: PrizeType;
+  /** Only for `stars` prizes. */
+  stars?: number;
+  chance: PrizeChance;
+  /** Paused prizes stay in the list but are left off the wheel. */
+  on: boolean;
+};
+export type Wheel = {
+  kidId: string;
+  prizes: Prize[];
+  /** Daily spin for finishing all of today's tasks (on unless a parent turns it off). */
+  dailySpin?: boolean;
+};
+/** `taskId` of the spin earned by finishing all of the day's tasks. */
+export const DAILY_SPIN_ID = "__daily__";
+/** One spin a kid earned from a task streak. Kept until the kid uses it. */
+export type SpinCredit = {
+  id: string;
+  kidId: string;
+  taskId: string;
+  taskTitle: string;
+  /** The day the streak was completed (YYYY-MM-DD). The next streak counts from the day after. */
+  earnedDate: string;
+  usedAt?: number;
+};
+export type SpinProgress = {
+  /** Days in a row so far toward the next spin. */
+  count: number;
+  days: number;
+  /** Every step of the task is done today. */
+  doneToday: boolean;
+};
+export type SpinWin = {
+  id: string;
+  kidId: string;
+  prizeId: string;
+  emoji: string;
+  name: string;
+  type: PrizeType;
+  stars?: number;
+  date: string; // YYYY-MM-DD
+  wonAt: number;
+  /** Star prizes are given at once; other prizes wait for a parent. */
+  status: "waiting" | "given";
+  creditId?: string;
+  givenAt?: number;
+};
+
+/** How big a slice is, and so how often it comes up. */
+export const CHANCE_WEIGHT: Record<PrizeChance, number> = { common: 3, uncommon: 2, rare: 1 };
+
+/** The wheel every kid starts with, in the app's current language. */
+export function readyMadeWheel(): Prize[] {
+  const p = (id: string, emoji: string, type: PrizeType, chance: PrizeChance, stars?: number): Prize => ({
+    id: "ready-" + id,
+    emoji,
+    name: t(`wheel.ready.${id}`),
+    type,
+    chance,
+    on: true,
+    ...(stars ? { stars } : {}),
+  });
+  return [
+    p("star2", "⭐", "stars", "common", 2),
+    p("icecream", "🍦", "treat", "uncommon"),
+    p("tv", "📺", "screen", "uncommon"),
+    p("star1", "⭐", "stars", "common", 1),
+    p("story", "📖", "together", "common"),
+    p("dinner", "🍕", "privilege", "uncommon"),
+    p("star5", "🌟", "stars", "rare", 5),
+    p("dance", "💃", "together", "common"),
+  ];
+}
 
 const KidContext = createContext<KidContextType | undefined>(undefined);
 
@@ -91,12 +211,15 @@ type Lists = {
   tasks: Task[];
   completions: Completion[];
   competitions: Competition[];
+  wheels: Wheel[];
+  spins: SpinWin[];
+  spinCredits: SpinCredit[];
 };
 type ListName = keyof Lists;
 /** Per-list update functions. Each is pure: it gets the current list and returns the next one. */
 type Changes = { [K in ListName]?: (current: Lists[K]) => Lists[K] };
 
-const EMPTY: Lists = { kids: [], tasks: [], completions: [], competitions: [] };
+const EMPTY: Lists = { kids: [], tasks: [], completions: [], competitions: [], wheels: [], spins: [], spinCredits: [] };
 
 /** Normalise a Firestore `parents/{uid}` document into the four lists. */
 function toLists(data: any): Lists {
@@ -124,6 +247,9 @@ function toLists(data: any): Lists {
     tasks: data?.tasks || [],
     completions: data?.completions || [],
     competitions: data?.competitions || [],
+    wheels: data?.wheels || [],
+    spins: data?.spins || [],
+    spinCredits: data?.spinCredits || [],
   };
 }
 
@@ -148,12 +274,47 @@ function cleanForFirestore(partial: Partial<Lists>) {
   return out;
 }
 
+function addDays(day: string, n: number) {
+  const d = new Date(day + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Days in a row (ending today, or yesterday if today isn't done yet) the kid finished every step of `task`. */
+function spinProgress(
+  completions: Completion[],
+  credits: SpinCredit[],
+  kidId: string,
+  task: Task,
+  day: string,
+): SpinProgress {
+  const days = task.spin?.days || 1;
+  const stepIds = task.subtasks.map((st) => st.id);
+  const doneOn = new Map<string, Set<string>>();
+  for (const c of completions) {
+    if (c.kidId !== kidId || c.taskId !== task.id) continue;
+    if (!doneOn.has(c.date)) doneOn.set(c.date, new Set());
+    doneOn.get(c.date)!.add(c.subtaskId);
+  }
+  const isFull = (d: string) => stepIds.length > 0 && stepIds.every((id) => doneOn.get(d)?.has(id));
+  // The next streak starts the day after the last spin this task earned.
+  const lastEarned = credits
+    .filter((c) => c.kidId === kidId && c.taskId === task.id)
+    .reduce((max, c) => (c.earnedDate > max ? c.earnedDate : max), "");
+  const doneToday = isFull(day);
+  let count = 0;
+  for (let d = doneToday ? day : addDays(day, -1); isFull(d) && d > lastEarned; d = addDays(d, -1)) {
+    count++;
+  }
+  return { count, days, doneToday };
+}
+
 export function KidProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [lists, setLists] = useState<Lists>(EMPTY);
   // Always-current copy of `lists`, so actions never work from a stale render.
   const latest = useRef<Lists>(EMPTY);
-  const { kids, tasks, completions, competitions } = lists;
+  const { kids, tasks, completions, competitions, wheels, spins, spinCredits } = lists;
 
   const replaceLists = (next: Lists) => {
     latest.current = next;
@@ -225,6 +386,9 @@ export function KidProvider({ children }: { children: ReactNode }) {
     mutate({
       kids: (s) => s.filter((kid) => kid.id !== id),
       completions: (s) => s.filter((completion) => completion.kidId !== id),
+      wheels: (s) => s.filter((wheel) => wheel.kidId !== id),
+      spins: (s) => s.filter((spin) => spin.kidId !== id),
+      spinCredits: (s) => s.filter((credit) => credit.kidId !== id),
     });
   }
 
@@ -232,17 +396,40 @@ export function KidProvider({ children }: { children: ReactNode }) {
     return kids.find((k) => k.id === id);
   }
 
-  function addTask(t: { title: string; subtasks: NewSubtask[] }) {
+  function addTask(t: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin }) {
     const subtasks = t.subtasks.map((st) => ({
       ...st,
       id: Date.now().toString() + "-" + Math.random().toString(36).slice(2, 7),
     }));
-    const newTask = { id: Date.now().toString(), title: t.title, subtasks };
+    const newTask: Task = {
+      id: Date.now().toString(),
+      title: t.title,
+      subtasks,
+      ...(t.spin && { spin: t.spin }),
+    };
     mutate({ tasks: (s) => [...s, newTask] });
   }
 
   function updateTask(updatedTask: Task) {
     mutate({ tasks: (s) => s.map((task) => (task.id === updatedTask.id ? updatedTask : task)) });
+  }
+
+  function setTaskSpinForKid(taskId: string, kidId: string, on: boolean) {
+    const allKidIds = latest.current.kids.map((k) => k.id);
+    mutate({
+      tasks: (s) =>
+        s.map((task) => {
+          if (task.id !== taskId) return task;
+          const current = task.spin?.kidIds ?? (task.spin ? allKidIds : []);
+          const kidIds = on
+            ? [...current.filter((id) => id !== kidId), kidId]
+            : current.filter((id) => id !== kidId);
+          const { spin: _old, ...rest } = task;
+          if (kidIds.length === 0) return rest;
+          const everyone = allKidIds.every((id) => kidIds.includes(id));
+          return { ...rest, spin: { days: task.spin?.days ?? 1, ...(!everyone && { kidIds }) } };
+        }),
+    });
   }
 
   function removeTask(id: string) {
@@ -266,17 +453,72 @@ export function KidProvider({ children }: { children: ReactNode }) {
       return { added: false, message: "Already completed today" };
     }
     const completion = { id: newId(), kidId, taskId, subtaskId, date: day };
-    // Re-check against the server copy too, so two devices can't award the same task twice.
+
+    // Did this step finish a streak that earns a spin?
+    const task = latest.current.tasks.find((tk) => tk.id === taskId);
+    let credit: SpinCredit | null = null;
+    const needDays = task ? spinDaysFor(task, kidId) : null;
+    if (task && needDays != null) {
+      const progress = spinProgress(
+        [...latest.current.completions, completion], latest.current.spinCredits, kidId, task, day,
+      );
+      if (progress.doneToday && progress.count >= needDays) {
+        credit = { id: newId(), kidId, taskId, taskTitle: task.title, earnedDate: day };
+      }
+    }
+    // Daily spin: that step finished every step of every task today.
+    const cur = latest.current;
+    const withNew = [...cur.completions, completion];
+    const dailyOn = cur.wheels.find((w) => w.kidId === kidId)?.dailySpin !== false;
+    const allDoneToday =
+      cur.tasks.some((tk) => tk.subtasks.length > 0) &&
+      cur.tasks.every((tk) =>
+        tk.subtasks.every((st) => withNew.some((c) => isSameToday(c, kidId, tk.id, st.id, day))),
+      );
+    const daily: SpinCredit | null =
+      dailyOn &&
+      allDoneToday &&
+      !cur.spinCredits.some((c) => c.kidId === kidId && c.taskId === DAILY_SPIN_ID && c.earnedDate === day)
+        ? { id: newId(), kidId, taskId: DAILY_SPIN_ID, taskTitle: "", earnedDate: day }
+        : null;
+    const earned = [credit, daily].filter((c): c is SpinCredit => !!c);
+
+    // Re-check against the server copy too, so two devices can't award the same task (or spin) twice.
     mutate({
       completions: (s) =>
         s.some((c) => isSameToday(c, kidId, taskId, subtaskId, day)) ? s : [...s, completion],
+      ...(earned.length > 0 && {
+        spinCredits: (s: SpinCredit[]) => [
+          ...s,
+          ...earned.filter(
+            (e) => !s.some((c) => c.kidId === kidId && c.taskId === e.taskId && c.earnedDate === day),
+          ),
+        ],
+      }),
     });
-    return { added: true };
+    return { added: true, spinEarned: earned.length > 0 };
   }
 
   function removeCompletion(kidId: string, taskId: string, subtaskId: string) {
     const day = today();
-    mutate({ completions: (s) => s.filter((c) => !isSameToday(c, kidId, taskId, subtaskId, day)) });
+    // Bonuses and penalties are removed here too; only a real task step can undo a spin.
+    const isTaskStep = latest.current.tasks.some((tk) => tk.id === taskId);
+    mutate({
+      completions: (s) => s.filter((c) => !isSameToday(c, kidId, taskId, subtaskId, day)),
+      // Undoing a step also takes back a spin it earned today (from this task's streak, or the
+      // daily spin for finishing everything), if the kid hasn't used it yet.
+      spinCredits: (s) =>
+        s.filter(
+          (c) =>
+            !(
+              isTaskStep &&
+              c.kidId === kidId &&
+              (c.taskId === taskId || c.taskId === DAILY_SPIN_ID) &&
+              c.earnedDate === day &&
+              !c.usedAt
+            ),
+        ),
+    });
   }
 
   async function updateCompletion(completionId: string, updates: Partial<Completion>) {
@@ -291,6 +533,82 @@ export function KidProvider({ children }: { children: ReactNode }) {
     const bonus: Completion = { id, kidId, taskId: "__bonus__", subtaskId, date: today(), stars, reason, isBonus: true };
     mutate({ completions: (s) => [...s, bonus] });
     return { id: subtaskId };
+  }
+
+  function getWheel(kidId: string) {
+    return wheels.find((w) => w.kidId === kidId)?.prizes ?? readyMadeWheel();
+  }
+
+  function saveWheel(kidId: string, prizes: Prize[]) {
+    mutate({
+      wheels: (s) => {
+        const current = s.find((w) => w.kidId === kidId);
+        return [...s.filter((w) => w.kidId !== kidId), { ...current, kidId, prizes }];
+      },
+    });
+  }
+
+  function isDailySpinOn(kidId: string) {
+    return wheels.find((w) => w.kidId === kidId)?.dailySpin !== false;
+  }
+
+  function setDailySpin(kidId: string, on: boolean) {
+    mutate({
+      wheels: (s) => {
+        const current = s.find((w) => w.kidId === kidId);
+        const prizes = current?.prizes ?? readyMadeWheel();
+        return [...s.filter((w) => w.kidId !== kidId), { ...current, kidId, prizes, dailySpin: on }];
+      },
+    });
+  }
+
+  function hasDailySpinToday(kidId: string) {
+    const day = today();
+    return spinCredits.some((c) => c.kidId === kidId && c.taskId === DAILY_SPIN_ID && c.earnedDate === day);
+  }
+
+  function getAvailableSpins(kidId: string) {
+    return spinCredits.filter((c) => c.kidId === kidId && !c.usedAt);
+  }
+
+  function getSpinProgress(kidId: string, task: Task) {
+    return spinProgress(completions, spinCredits, kidId, task, today());
+  }
+
+  function recordSpin(kidId: string, prize: Prize, starReason: string) {
+    const credit = latest.current.spinCredits.find((c) => c.kidId === kidId && !c.usedAt);
+    if (!credit) return;
+    const day = today();
+    const id = newId();
+    const isStars = prize.type === "stars";
+    const win: SpinWin = {
+      id, kidId, prizeId: prize.id, emoji: prize.emoji, name: prize.name, type: prize.type,
+      ...(isStars ? { stars: prize.stars || 1, givenAt: Date.now() } : {}),
+      date: day, wonAt: Date.now(), status: isStars ? "given" : "waiting", creditId: credit.id,
+    };
+    const bonus: Completion = {
+      id, kidId, taskId: SPIN_TASK_ID, subtaskId: "spin-" + id, date: day,
+      stars: prize.stars || 1, reason: starReason, isBonus: true,
+    };
+    // spinCredits runs first: the prize is only saved if the spin wasn't already used,
+    // re-checked against the server copy so two devices can't use the same spin.
+    let ok = false;
+    mutate({
+      spinCredits: (s) => {
+        ok = s.some((c) => c.id === credit.id && !c.usedAt);
+        return ok ? s.map((c) => (c.id === credit.id ? { ...c, usedAt: Date.now() } : c)) : s;
+      },
+      spins: (s) => (ok && !s.some((w) => w.id === id) ? [...s, win] : s),
+      ...(isStars && {
+        completions: (s: Completion[]) => (ok && !s.some((c) => c.id === id) ? [...s, bonus] : s),
+      }),
+    });
+  }
+
+  function markPrizeGiven(spinId: string) {
+    mutate({
+      spins: (s) => s.map((w) => (w.id === spinId ? { ...w, status: "given", givenAt: Date.now() } : w)),
+    });
   }
 
   function addPenalty(kidId: string, stars: number, reason?: string, taskId?: string) {
@@ -398,6 +716,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
         getKidById,
         addTask,
         updateTask,
+        setTaskSpinForKid,
         removeTask,
         toggleCompletion,
         removeCompletion,
@@ -409,6 +728,16 @@ export function KidProvider({ children }: { children: ReactNode }) {
         getLeaderIds,
         hasCompletedToday,
         resetCompetition,
+        spins,
+        getWheel,
+        saveWheel,
+        getAvailableSpins,
+        isDailySpinOn,
+        setDailySpin,
+        hasDailySpinToday,
+        getSpinProgress,
+        recordSpin,
+        markPrizeGiven,
       }}
     >
       {children}

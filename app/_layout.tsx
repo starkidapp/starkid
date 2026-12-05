@@ -78,7 +78,9 @@ function StartupManager({
             const parentSnap = await getDoc(parentRef);
             const isVerifiedByFlag =
               parentSnap.exists() && parentSnap.data()?.emailVerified === true;
-            const isVerifiedByAuth = firebaseUser.emailVerified === true;
+            // A WhatsApp-verified number (set only by the server) counts as verified too.
+            const isVerifiedByAuth =
+              firebaseUser.emailVerified === true || !!firebaseUser.phoneNumber;
 
             // if (!isVerifiedByFlag && !isVerifiedByAuth) {
             //   console.log("Auth user email not verified; signing out..");
@@ -103,7 +105,10 @@ function StartupManager({
               return;
             }
 
-            if (isVerifiedByAuth && !isVerifiedByFlag) {
+            if (firebaseUser.emailVerified && !isVerifiedByFlag) {
+              // Refresh the token first: the security rules only accept this flag when the
+              // token says the email is verified, and an older token may not say so yet.
+              await firebaseUser.getIdToken(true);
               await setDoc(parentRef, { emailVerified: true }, { merge: true });
             }
           } catch (error) {

@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ReactNode, useCallback, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -29,9 +29,11 @@ import {
 import { colors, palette, radii, shadows, spacing } from '@/constants/theme';
 import KidAvatar from '../components/KidAvatar';
 import ScreenHeader from '../components/ScreenHeader';
+import SpinWheel, { prizeLabel } from '../components/SpinWheel';
 import StarCelebration, { type Celebration } from '../components/StarCelebration';
-import { useKids, type Kid } from '../context/KidContext';
+import { spinDaysFor, useKids, type Kid, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
 import { t } from "@/lib/i18n";
+import { useToast } from '../context/ToastContext';
 
 // Each task gets its own colour so the list reads as a rainbow, not a grey stack.
 const TASK_COLORS = [
@@ -53,6 +55,13 @@ export default function KidScreen() {
     getChallengeStars,
     getLeaderIds,
     completions,
+    getAvailableSpins,
+    getSpinProgress,
+    isDailySpinOn,
+    hasDailySpinToday,
+    recordSpin,
+    getWheel,
+    spins,
   } = useKids();
   const leaderIds = getLeaderIds();
   const [selectedKid, setSelectedKid] = useState<Kid | null>(null);
@@ -63,6 +72,44 @@ export default function KidScreen() {
 
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const clearCelebration = useCallback(() => setCelebration(null), []);
+  const [spinOpen, setSpinOpen] = useState(false);
+  // New key each time the wheel opens: a fresh Modal always shows, even if an earlier one
+  // couldn't (iOS can't show a Modal while another popup, like the PIN box, is up).
+  const [spinKey, setSpinKey] = useState(0);
+  const spinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinOpenRef = useRef(false);
+  useEffect(() => {
+    pinOpenRef.current = pinModalVisible;
+  }, [pinModalVisible]);
+  const { showToast } = useToast();
+  const openWheel = useCallback(() => {
+    if (spinTimer.current) clearTimeout(spinTimer.current);
+    spinTimer.current = null;
+    setSpinKey((k) => k + 1);
+    setSpinOpen(true);
+  }, []);
+  useEffect(() => () => {
+    if (spinTimer.current) clearTimeout(spinTimer.current);
+  }, []);
+
+  // Spins are earned by finishing a spin-reward task (set by a parent for this kid) N days in a row.
+  const spinTasks = selectedKid ? tasks.filter((tk) => spinDaysFor(tk, selectedKid.id) != null) : [];
+  const spinsLeft = selectedKid ? getAvailableSpins(selectedKid.id).length : 0;
+  // Daily spin: finishing every step of every task today (a parent can turn it off per kid).
+  const allSteps = tasks.flatMap((tk) => tk.subtasks.map((st) => ({ taskId: tk.id, subtaskId: st.id })));
+  const daily =
+    selectedKid && isDailySpinOn(selectedKid.id) && allSteps.length > 0
+      ? {
+          done: allSteps.filter((st) => hasCompletedToday(selectedKid.id, st.taskId, st.subtaskId)).length,
+          total: allSteps.length,
+          earned: hasDailySpinToday(selectedKid.id),
+        }
+      : null;
+  const wheelPrizes = selectedKid ? getWheel(selectedKid.id).filter((p) => p.on) : [];
+  const canSpin = wheelPrizes.length > 0;
+  const myPrizes = selectedKid
+    ? spins.filter((w) => w.kidId === selectedKid.id).sort((a, b) => b.wonAt - a.wonAt)
+    : [];
 
   useEffect(() => {
     if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -92,6 +139,15 @@ export default function KidScreen() {
         const stars = task?.subtasks.find((st) => st.id === subtaskId)?.stars ?? 1;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setCelebration({ id: Date.now(), stars, taskDone: total > 0 && nowDone >= total });
+        // That step completed a streak: open the spin wheel once the celebration ends.
+        if (res.spinEarned && canSpin) {
+          if (spinTimer.current) clearTimeout(spinTimer.current);
+          spinTimer.current = setTimeout(() => {
+            spinTimer.current = null;
+            // The spin stays saved; the kid can open it from the Spin button.
+            if (!pinOpenRef.current) openWheel();
+          }, 1900);
+        }
       } else {
         // Already done today — the chip already shows "✓ Done", so no pop-up.
         Haptics.selectionAsync().catch(() => {});
@@ -103,6 +159,9 @@ export default function KidScreen() {
   }
 
   function tryOpenKid(kid: Kid) {
+    if (spinTimer.current) clearTimeout(spinTimer.current);
+    spinTimer.current = null;
+    setSpinOpen(false);
     setPinTargetId(kid.id);
     setPinValue('');
     setPinModalVisible(true);
@@ -144,7 +203,7 @@ export default function KidScreen() {
         <FlatList
           data={tasks}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, spinsLeft > 0 && canSpin && { paddingBottom: 120 }]}
           ListHeaderComponent={
             <View style={styles.header}>
               {!selectedKid ? (
@@ -197,6 +256,17 @@ export default function KidScreen() {
                   <AppText style={styles.trophy}>🏆</AppText>
                 </BubbleBanner>
               ) : null}
+
+              {selectedKid && canSpin && (daily || spinTasks.length > 0 || spinsLeft > 0) ? (
+                <SpinCard
+                  spinsLeft={spinsLeft}
+                  daily={daily}
+                  goals={spinTasks.map((tk) => ({ task: tk, ...getSpinProgress(selectedKid.id, tk) }))}
+                  onSpin={openWheel}
+                />
+              ) : null}
+
+              {selectedKid && myPrizes.length > 0 ? <MyPrizes wins={myPrizes} /> : null}
 
               {selectedKid && bonuses.length > 0 ? (
                 <View style={styles.section}>
@@ -272,6 +342,11 @@ export default function KidScreen() {
                   >
                     {item.title || item.subtasks[0]?.title}
                   </AppText>
+                  {selectedKid && spinDaysFor(item, selectedKid.id) != null ? (
+                    <Badge tone="primary" size="sm" style={styles.centered}>
+                      {`🎡 ${getSpinProgress(selectedKid.id, item).count}/${spinDaysFor(item, selectedKid.id)}`}
+                    </Badge>
+                  ) : null}
                   <StarBadge count={taskStars} size="sm" />
                   <Ionicons
                     name={expanded ? 'chevron-up' : 'chevron-down'}
@@ -338,6 +413,44 @@ export default function KidScreen() {
 
       <StarCelebration celebration={celebration} onDone={clearCelebration} />
 
+      {selectedKid && canSpin && spinsLeft > 0 && !spinOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('wheel.spin')}
+          onPress={openWheel}
+          style={({ pressed }) => [styles.spinFab, pressed && { transform: [{ scale: 0.95 }] }]}
+        >
+          <AppText style={styles.spinFabEmoji}>🎡</AppText>
+          <AppText variant="bodyStrong" color="#fff">
+            {t('wheel.spin_fab')}
+          </AppText>
+          {spinsLeft > 1 ? (
+            <View style={styles.spinFabCount}>
+              <AppText variant="caption" weight="800" color={palette.danger}>
+                {spinsLeft}
+              </AppText>
+            </View>
+          ) : null}
+        </Pressable>
+      ) : null}
+
+      <SpinWheel
+        key={spinKey}
+        visible={spinOpen && !!selectedKid}
+        kidName={selectedKid?.name || ''}
+        prizes={wheelPrizes}
+        onWin={(prize) => {
+          if (selectedKid) recordSpin(selectedKid.id, prize, t('wheel.star_reason'));
+        }}
+        onClose={(prize) => {
+          setSpinOpen(false);
+          if (!prize) showToast(t('wheel.saved_for_later'));
+          if (prize?.type === 'stars') {
+            setCelebration({ id: Date.now(), stars: prize.stars || 1, taskDone: false });
+          }
+        }}
+      />
+
       <Dialog
         visible={pinModalVisible}
         onClose={() => setPinModalVisible(false)}
@@ -386,6 +499,107 @@ function BubbleBanner({
   );
 }
 
+/** Spins ready to use, and how far the kid is toward the next spin from each spin task. */
+function SpinCard({
+  spinsLeft,
+  daily,
+  goals,
+  onSpin,
+}: {
+  spinsLeft: number;
+  daily: { done: number; total: number; earned: boolean } | null;
+  goals: ({ task: Task } & SpinProgress)[];
+  onSpin: () => void;
+}) {
+  return (
+    <View style={styles.section}>
+      {spinsLeft > 0 ? (
+        <Pressable onPress={onSpin} style={({ pressed }) => pressed && { opacity: 0.85 }}>
+          <BubbleBanner colors={['#9B5CFF', palette.danger]}>
+            <AppText style={styles.bannerEmoji}>🎡</AppText>
+            <View style={{ flex: 1 }}>
+              <AppText variant="heading" color="#fff">
+                {t('wheel.ready_title')}
+              </AppText>
+              <AppText variant="caption" color="rgba(255,255,255,0.92)">
+                {t('wheel.spins_ready', { count: spinsLeft })}
+              </AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={26} color="#fff" />
+          </BubbleBanner>
+        </Pressable>
+      ) : null}
+      {daily ? (
+        <Card style={styles.spinCard} padding="md">
+          <AppText style={styles.spinEmoji}>{daily.earned ? '🎉' : '☀️'}</AppText>
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <AppText variant="bodyStrong">{t('wheel.daily_title')}</AppText>
+            <AppText variant="caption" color="textMuted">
+              {daily.earned
+                ? t('wheel.daily_earned')
+                : t('wheel.locked_msg', { count: daily.total - daily.done })}
+            </AppText>
+            {daily.earned ? null : <ProgressBar value={daily.done} total={daily.total} />}
+          </View>
+          <Badge tone={daily.earned ? 'success' : 'neutral'} size="sm" style={styles.centered}>
+            {daily.earned ? t('wheel.done_today') : `${daily.done}/${daily.total}`}
+          </Badge>
+        </Card>
+      ) : null}
+      {goals.map(({ task, count, days, doneToday }) => (
+        <Card key={task.id} style={styles.spinCard} padding="md">
+          <AppText style={styles.spinEmoji}>{doneToday ? '🔥' : '🎡'}</AppText>
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <AppText variant="bodyStrong" numberOfLines={1}>
+              {task.title}
+            </AppText>
+            <AppText variant="caption" color="textMuted">
+              {days === 1
+                ? t('wheel.goal_one_day')
+                : t('wheel.goal_days', { count: days - count, total: days })}
+            </AppText>
+            <ProgressBar value={count} total={days} />
+          </View>
+          <Badge tone={doneToday ? 'success' : 'neutral'} size="sm" style={styles.centered}>
+            {doneToday ? t('wheel.done_today') : `${count}/${days}`}
+          </Badge>
+        </Card>
+      ))}
+    </View>
+  );
+}
+
+/** Everything the kid won on the wheel: real-world prizes first while they wait for a parent. */
+function MyPrizes({ wins }: { wins: SpinWin[] }) {
+  const waiting = wins.filter((w) => w.status === 'waiting');
+  const received = wins.filter((w) => w.status === 'given').slice(0, 5);
+  return (
+    <View style={styles.section}>
+      <SectionHeader title={t('wheel.my_prizes')} emoji="🎁" />
+      {[...waiting, ...received].map((w) => (
+        <Card
+          key={w.id}
+          style={{ ...styles.spinCard, ...(w.status === 'waiting' ? styles.waitingCard : null) }}
+          padding="md"
+        >
+          <View style={styles.prizeCircle}>
+            <AppText style={styles.prizeEmoji}>{w.emoji}</AppText>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <AppText variant="bodyStrong">{prizeLabel(w)}</AppText>
+            <AppText variant="caption" color="textMuted">
+              {w.date}
+            </AppText>
+          </View>
+          <Badge tone={w.status === 'waiting' ? 'warning' : 'success'} size="sm" style={styles.centered}>
+            {w.status === 'waiting' ? t('wheel.waiting') : t('wheel.received')}
+          </Badge>
+        </Card>
+      ))}
+    </View>
+  );
+}
+
 function RewardRow({
   tone,
   amount,
@@ -406,7 +620,7 @@ function RewardRow({
           {date}
         </AppText>
       </View>
-      <Badge tone="neutral" size="sm">
+      <Badge tone="neutral" size="sm" style={styles.centered}>
         {t('kidScreen.view_only')}
       </Badge>
     </Card>
@@ -414,6 +628,35 @@ function RewardRow({
 }
 
 const styles = StyleSheet.create({
+  spinFab: {
+    position: 'absolute',
+    right: spacing.lg,
+    bottom: spacing['3xl'],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.lg,
+    borderRadius: radii.pill,
+    backgroundColor: '#9B5CFF',
+    borderWidth: 3,
+    borderColor: '#fff',
+    ...shadows.lg,
+  },
+  spinFabEmoji: { fontSize: 26, lineHeight: 32 },
+  spinFabCount: {
+    position: 'absolute',
+    top: -8,
+    right: -6,
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   list: { padding: spacing.xl, paddingBottom: spacing['4xl'] },
   header: { gap: spacing.lg },
   kidRow: { gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg },
@@ -485,5 +728,18 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
   },
   strike: { textDecorationLine: 'line-through' },
+  spinCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  centered: { alignSelf: 'center' },
+  spinEmoji: { fontSize: 34, lineHeight: 42 },
+  waitingCard: { borderWidth: 2, borderColor: palette.star },
+  prizeCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: palette.starSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  prizeEmoji: { fontSize: 26, lineHeight: 32 },
   rewardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
 });

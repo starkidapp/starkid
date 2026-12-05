@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// Authorisation for StarBo.
+// - Each parent can only read and write their own family document (parents/{uid}).
+// - phoneNumber / phoneVerified are set only by the Cloud Functions (Admin SDK skips these rules),
+//   so the app can't claim a WhatsApp number it hasn't verified.
+// - emailVerified can only be set to true when the sign-in token says the email really is verified.
+// - OTP codes and rate-limit counters are server-only.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Keys this write adds or changes (for creates, every key).
+    function changedKeys() {
+      return resource == null
+        ? request.resource.data.keys()
+        : request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function emailFlagAllowed() {
+      return !changedKeys().hasAny(['emailVerified'])
+        || request.resource.data.emailVerified == false
+        || request.auth.token.email_verified == true;
+    }
+
+    match /parents/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && !changedKeys().hasAny(['phoneNumber', 'phoneVerified'])
+        && emailFlagAllowed();
+    }
+
+    // Read before sign-in to check for forced updates.
+    match /appConfig/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // otpCodes, otpRateLimits and anything else: no app access.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

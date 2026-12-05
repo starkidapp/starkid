@@ -12,7 +12,7 @@ import {
 import { colors, palette, radii, shadows, spacing } from '@/constants/theme';
 import { AppText } from './AppText';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle' | 'whatsapp';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends Omit<PressableProps, 'style' | 'children'> {
@@ -45,6 +45,8 @@ const VARIANTS: Record<
   danger: { bg: colors.danger, fg: '#fff', shadowColor: '#C22E51' },
   ghost: { bg: 'transparent', fg: colors.primary, border: colors.primary },
   subtle: { bg: palette.primarySoft, fg: colors.primaryDark },
+  // Darker than WhatsApp's #25D366 so white text stays readable (5.5:1).
+  whatsapp: { bg: '#0B7A3E', fg: '#fff', shadowColor: '#075E2E' },
 };
 
 export function Button({

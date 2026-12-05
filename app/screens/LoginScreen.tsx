@@ -1,7 +1,7 @@
 // app/screens/LoginScreen.tsx
 
 import { auth, db } from "@/lib/firebase/config";
-import { Button, TextField } from "@/components/ui";
+import { AppText, Button, TextField } from "@/components/ui";
 import { useRouter } from "expo-router";
 import { onAuthStateChanged, sendEmailVerification, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
@@ -40,7 +40,8 @@ export default function LoginScreen() {
         const parentRef = doc(db, "parents", firebaseUser.uid);
         const parentSnap = await getDoc(parentRef);
         const isVerifiedByFlag = parentSnap.exists() && parentSnap.data()?.emailVerified === true;
-        const isVerifiedByAuth = firebaseUser.emailVerified === true;
+        // A WhatsApp-verified number (set only by the server) counts as verified too.
+        const isVerifiedByAuth = firebaseUser.emailVerified === true || !!firebaseUser.phoneNumber;
 
         // if (!isVerifiedByFlag && !isVerifiedByAuth) {
         //   await signOut(auth);
@@ -53,7 +54,9 @@ export default function LoginScreen() {
           return;
         }
 
-        if (isVerifiedByAuth && !isVerifiedByFlag) {
+        if (firebaseUser.emailVerified && !isVerifiedByFlag) {
+          // Security rules need a token that already says the email is verified.
+          await firebaseUser.getIdToken(true);
           await setDoc(parentRef, { emailVerified: true }, { merge: true });
         }
 
@@ -130,6 +133,8 @@ export default function LoginScreen() {
       }
 
       if (isVerifiedByAuth && !isVerifiedByFlag) {
+        // Security rules need a token that already says the email is verified.
+        await result.user.getIdToken(true);
         await setDoc(parentRef, { emailVerified: true }, { merge: true });
       }
 
@@ -228,6 +233,18 @@ export default function LoginScreen() {
         fullWidth
         playful
         style={{ marginTop: 4 }}
+      />
+
+      <AppText variant="caption" color="textMuted" align="center">
+        {t("whatsapp.or")}
+      </AppText>
+      <Button
+        title={t("whatsapp.continue")}
+        variant="whatsapp"
+        leftIcon="logo-whatsapp"
+        onPress={() => router.push("/screens/WhatsAppAuthScreen")}
+        fullWidth
+        playful
       />
     </AuthScreen>
   );

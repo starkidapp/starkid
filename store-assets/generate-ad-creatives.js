@@ -58,6 +58,16 @@ function pill(x, y, fs, anchor = "middle") {
   return `<rect x="${left}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${YELLOW}"/>
     <text x="${left + w / 2}" y="${y + h * 0.66}" font-size="${fs}" font-weight="800" fill="${BG_TOP}" text-anchor="middle">Free on iOS &amp; Android</text>`;
 }
+// White card with the download QR code (points at the platform-redirect page) and a caption.
+const QR = path.join(ROOT, "store-assets/starbo-download-qr.png");
+async function qrCard(size) {
+  const pad = Math.round(size * 0.07), cap = Math.round(size * 0.16), w = size + pad * 2, h = size + pad * 2 + cap;
+  const card = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+    <rect width="${w}" height="${h}" rx="${pad * 2}" fill="#fff"/>
+    <text x="${w / 2}" y="${size + pad + cap * 0.78}" text-anchor="middle" font-family="${FONT}" font-size="${Math.round(cap * 0.62)}" font-weight="800" fill="${BG_TOP}">Scan to download</text></svg>`;
+  return { input: await sharp(Buffer.from(card)).composite([{ input: await sharp(QR).resize(size).toBuffer(), left: pad, top: pad }]).png().toBuffer(), w, h };
+}
+
 const save = (img, f) => img.flatten({ background: BG_TOP }).removeAlpha().png().toFile(path.join(OUT, f));
 
 // Vertical layout: headline on top, phone below (cropped by bottom edge).
@@ -68,6 +78,7 @@ async function portrait(ad, w, h, suffix) {
   const ph = await phone(ad.shot, Math.round((h - phoneTop) * 1.12));
   const pw = (await sharp(ph).metadata()).width;
   const crop = await sharp(ph).extract({ left: 0, top: 0, width: pw, height: Math.round(h - phoneTop) }).toBuffer();
+  const qr = await qrCard(Math.round(w * 0.19));
   const t = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><g font-family="${FONT}" text-anchor="middle">
     <text x="${w/2}" y="${top + fs1}" font-size="${fs1}" font-weight="800" fill="#fff">${esc(ad.l1)}</text>
     <text x="${w/2}" y="${top + fs1 * 2.05}" font-size="${fs1}" font-weight="800" fill="${YELLOW}">${esc(ad.l2)}</text>
@@ -77,6 +88,7 @@ async function portrait(ad, w, h, suffix) {
   await save(sharp(Buffer.from(bg(w, h))).composite([
     { input: Buffer.from(t), left: 0, top: 0 },
     { input: crop, left: Math.round((w - pw) / 2), top: Math.round(phoneTop) },
+    { input: qr.input, left: w - qr.w - Math.round(w * 0.03), top: h - qr.h - Math.round(w * 0.03) },
   ]), `${ad.id}-${suffix}.png`);
 }
 
@@ -89,6 +101,7 @@ async function landscape(ad, w, h, suffix) {
   const logoSize = Math.round(h * 0.2), x = Math.round(w * 0.06);
   const logo = await sharp(LOGO).resize(logoSize).toBuffer();
   const y0 = Math.round(h * 0.42);
+  const qr = await qrCard(Math.round(h * 0.2));
   const t = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><g font-family="${FONT}">
     <text x="${x}" y="${y0}" font-size="${fs1}" font-weight="800" fill="#fff">${esc(ad.l1)}</text>
     <text x="${x}" y="${y0 + fs1 * 1.08}" font-size="${fs1}" font-weight="800" fill="${YELLOW}">${esc(ad.l2)}</text>
@@ -99,6 +112,7 @@ async function landscape(ad, w, h, suffix) {
     { input: logo, left: x - Math.round(logoSize * 0.12), top: Math.round(h * 0.04) },
     { input: Buffer.from(t), left: 0, top: 0 },
     { input: crop, left: Math.round(w * 0.97 - pw), top: Math.round(h * 0.1) },
+    { input: qr.input, left: Math.round(w * 0.97 - pw - qr.w - w * 0.03), top: Math.round(h * 0.04) },
   ]), `${ad.id}-${suffix}.png`);
 }
 

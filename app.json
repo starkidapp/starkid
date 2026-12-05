@@ -2,7 +2,7 @@
   "expo": {
     "name": "StarBo",
     "slug": "star-kid",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "default",
     "splash": {
       "image": "./assets/images/starbo-logo.png",

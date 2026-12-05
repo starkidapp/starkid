@@ -22,7 +22,8 @@ import { Avatar, Dialog, ModalBackdrop, Text } from "@/components/ui";
 import { colors, palette, radii, shadows, spacing } from "@/constants/theme";
 import AvatarPicker from "../components/AvatarPicker";
 import ScreenHeader from "../components/ScreenHeader";
-import { useKids } from "../context/KidContext";
+import SpinRuleField from "../components/SpinRuleField";
+import { useKids, type TaskSpin } from "../context/KidContext";
 import { useToast } from "../context/ToastContext";
 import { capitalizeWords, joinNames } from "../utils/textUtils";
 import { t } from "@/lib/i18n";
@@ -45,7 +46,11 @@ export default function ParentDashboard() {
     addBonus,
     addPenalty,
     resetCompetition,
+    spins,
   } = useKids();
+  const prizesWaiting = spins.filter(
+    (w) => w.status === "waiting" && kids.some((k) => k.id === w.kidId),
+  ).length;
   const { showToast } = useToast();
 
   const [modalVisible, setModalVisible] = useState(false);
@@ -96,6 +101,9 @@ export default function ParentDashboard() {
   const [editSubtasks, setEditSubtasks] = useState<
     { title: string; stars: string }[]
   >([]);
+  // Spin-wheel reward for the task being added / edited (days in a row, which kids), or null when off.
+  const [spinRule, setSpinRule] = useState<TaskSpin | null>(null);
+  const [editSpinRule, setEditSpinRule] = useState<TaskSpin | null>(null);
 
   // Edit kid (name + avatar) states
   const [editKidId, setEditKidId] = useState<string | null>(null);
@@ -171,15 +179,21 @@ export default function ParentDashboard() {
       ? (taskTitle.trim() || cleaned[0].title)
       : taskTitle.trim();
 
-    addTask({ title: finalTitle, subtasks: cleaned });
+    addTask({
+      title: finalTitle,
+      subtasks: cleaned,
+      ...(spinRule && { spin: spinRule }),
+    });
     setTaskTitle("");
     setSubtasks([{ title: "", stars: "1" }]);
+    setSpinRule(null);
     setTaskModalVisible(false);
   }
 
   function openEditTaskModal(task: any) {
     setEditingTaskId(task.id);
     setEditTaskTitle(task.title);
+    setEditSpinRule(task.spin ?? null);
     setEditSubtasks(
       task.subtasks.map((st: any) => ({
         title: st.title,
@@ -204,7 +218,12 @@ export default function ParentDashboard() {
       stars: Number(s.stars) || 1,
     }));
 
-    updateTask({ id: editingTaskId, title: editTaskTitle.trim(), subtasks });
+    updateTask({
+      id: editingTaskId,
+      title: editTaskTitle.trim(),
+      subtasks,
+      ...(editSpinRule && { spin: editSpinRule }),
+    });
     setEditTaskModalVisible(false);
     setEditingTaskId(null);
   }
@@ -435,6 +454,23 @@ export default function ParentDashboard() {
             <Text style={styles.leaderChevron}>›</Text>
           </TouchableOpacity>
 
+          <TouchableOpacity
+            style={[styles.leaderRow, styles.wheelRow]}
+            activeOpacity={0.8}
+            onPress={() => router.push("/screens/WheelEditorScreen")}
+          >
+            <Text style={styles.leaderEmoji}>🎡</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.leaderLabel, styles.wheelLabel]}>{t("wheel.dash_label")}</Text>
+              <Text style={styles.leaderName} numberOfLines={1}>
+                {prizesWaiting > 0
+                  ? t("wheel.dash_waiting", { count: prizesWaiting })
+                  : t("wheel.dash_sub")}
+              </Text>
+            </View>
+            <Text style={styles.leaderChevron}>›</Text>
+          </TouchableOpacity>
+
           <View style={styles.actionsRow}>
             <TouchableOpacity
               style={[styles.primaryBtn, { flex: 1 }]}
@@ -611,6 +647,13 @@ export default function ParentDashboard() {
                   </View>
                   <Text style={{ color: "#666", fontSize: 12, marginTop: 4 }}>
                     {t("dash.subtasks_count", { count: item.subtasks.length })}
+                    {item.spin
+                      ? `  ·  🎡 ${t("wheel.rule_short", { count: item.spin.days })}${
+                          item.spin.kidIds
+                            ? ` (${kids.filter((k) => item.spin!.kidIds!.includes(k.id)).map((k) => k.name).join(", ")})`
+                            : ""
+                        }`
+                      : ""}
                   </Text>
                   <View
                     style={{
@@ -864,6 +907,9 @@ export default function ParentDashboard() {
               >
                 <Text style={styles.btnText}>{t("dash.add_subtask")}</Text>
               </TouchableOpacity>
+              <View style={{ marginTop: 12 }}>
+                <SpinRuleField value={spinRule} onChange={setSpinRule} kids={kids} />
+              </View>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
                 <TouchableOpacity
                   style={[styles.btn, { flex: 1 }]}
@@ -877,6 +923,7 @@ export default function ParentDashboard() {
                     setTaskModalVisible(false);
                     setTaskTitle("");
                     setSubtasks([{ title: "", stars: "1" }]);
+                    setSpinRule(null);
                   }}
                 >
                   <Text style={[styles.btnText, { color: "#000" }]}>{t("dash.cancel")}</Text>
@@ -1211,6 +1258,9 @@ export default function ParentDashboard() {
               >
                 <Text style={styles.btnText}>{t("dash.add_subtask")}</Text>
               </TouchableOpacity>
+              <View style={{ marginTop: 12 }}>
+                <SpinRuleField value={editSpinRule} onChange={setEditSpinRule} kids={kids} />
+              </View>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 16 }}>
                 <TouchableOpacity
                   style={[styles.btn, { flex: 1, backgroundColor: "#28a745" }]}
@@ -1388,6 +1438,8 @@ const styles = StyleSheet.create({
     backgroundColor: palette.starSoft,
   },
   leaderEmoji: { fontSize: 22 },
+  wheelRow: { backgroundColor: palette.primarySoft },
+  wheelLabel: { color: palette.primaryDark },
   leaderLabel: { fontSize: 11, fontWeight: "700", color: "#8A5B00", letterSpacing: 0.4 },
   leaderName: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 2 },
   leaderChevron: { fontSize: 22, color: colors.textFaint },
