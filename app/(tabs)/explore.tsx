@@ -1,15 +1,18 @@
 import * as Application from 'expo-application';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { AppText, ListRow, Screen, SectionHeader } from '@/components/ui';
 import { palette, radii, shadows, spacing } from '@/constants/theme';
 import ScreenHeader from '../components/ScreenHeader';
+import WhatsNew from '../components/WhatsNew';
 import { t } from "@/lib/i18n";
 
 export default function ExploreScreen() {
   const appVersion = Application.nativeApplicationVersion || '1.0.0';
   const go = (path: string) => router.push(path as any);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
 
   return (
     <View style={{ flex: 1 }}>
@@ -85,6 +88,13 @@ export default function ExploreScreen() {
               onPress={() => go('/screens/AboutUsScreen')}
             />
             <ListRow
+              emoji="✨"
+              iconTone="primary"
+              title={t("whatsNew.row_title")}
+              subtitle={t("whatsNew.row_sub")}
+              onPress={() => setWhatsNewOpen(true)}
+            />
+            <ListRow
               emoji="🎉"
               iconTone="neutral"
               title={t("explore.version")}
@@ -98,6 +108,7 @@ export default function ExploreScreen() {
           {t("explore.footer")}
         </AppText>
       </Screen>
+      <WhatsNew visible={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
     </View>
   );
 }

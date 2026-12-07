@@ -779,8 +779,7 @@
       "star1": "+1 star",
       "story": "Extra bedtime story",
       "dinner": "Pick dinner",
-      "star5": "+5 stars",
-      "dance": "Dance party"
+      "star5": "+5 stars"
     },
     "spins_ready": {
       "one": "You have 1 spin. Tap to win a prize!",
@@ -858,5 +857,32 @@
     "err_sign_in": "Please log in again and try once more.",
     "err_not_ready": "WhatsApp login isn't available right now. Please use email for now.",
     "err_generic": "Something went wrong. Please try again."
+  },
+  "whatsNew": {
+    "badge": "NEW IN v{{version}}",
+    "title": "The spin wheel is here!",
+    "subtitle": "Kids finish their tasks, spin the wheel and win prizes you choose.",
+    "highlights": "What's new",
+    "h_wheel_title": "Spin wheel rewards",
+    "h_wheel_body": "A lucky spin for kids who finish their tasks. Every slice is a prize.",
+    "h_sync_title": "Live sync",
+    "h_sync_body": "Parent and kid devices now update each other instantly.",
+    "h_lang_title": "Now in Malayalam",
+    "h_lang_body": "Change the language any time from the home screen.",
+    "h_safe_title": "Safer parent access",
+    "h_safe_body": "Your parent access code is now hidden while you type it.",
+    "how_title": "How the spin wheel works",
+    "s1_title": "Choose the prizes",
+    "s1_body": "Open Parent Dashboard, then Spin Wheel. Each kid has their own wheel. Start with the ready-made one or add your own prizes.",
+    "s2_title": "Kids earn spins",
+    "s2_body": "Finishing all of today's tasks earns a daily spin. You can also switch on “Spin wheel reward” for a task, even for several days in a row.",
+    "s3_title": "Spin and win",
+    "s3_body": "When a spin is earned, a 🎡 Spin! button appears on your kid's screen. They tap it and the wheel picks a prize.",
+    "s4_title": "Give the prize",
+    "s4_body": "Star prizes are added right away. Other prizes wait under “Prizes to give” until you mark them as given.",
+    "cta": "Got it!",
+    "row_title": "What's new",
+    "row_sub": "Latest features and how the spin wheel works",
+    "task_note": "Already have tasks? Edit any existing task and switch on “Spin wheel reward” to add the spin wheel to it."
   }
 }

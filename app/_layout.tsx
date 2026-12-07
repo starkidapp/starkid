@@ -25,6 +25,7 @@ import { KidProvider } from "./context/KidContext";
 import { LoadingProvider } from "./context/LoadingContext";
 import { ToastProvider } from "./context/ToastContext";
 import { LocaleProvider } from "./context/LocaleContext";
+import WhatsNew, { useWhatsNewPrompt } from "./components/WhatsNew";
 import MandatoryUpdateScreen from "./screens/MandatoryUpdateScreen";
 import { isVersionLower } from "./utils/versionUtils";
 
@@ -194,6 +195,10 @@ export default function RootLayout() {
   }, []);
   const finishStartup = useCallback(() => setInitialized(true), []);
 
+  // Shown once, the first time a signed-in parent opens the app after updating.
+  const appReady = initialized && fontsLoaded && localeReady && !forceUpdate;
+  const whatsNew = useWhatsNewPrompt(appReady && !!user);
+
   // Fallback in case the theme image never reports loading.
   useEffect(() => {
     if (initialized && fontsLoaded && localeReady) hideNativeSplash();
@@ -244,6 +249,9 @@ export default function RootLayout() {
                     </>
                   )}
                 </Stack>
+              )}
+              {appReady && (
+                <WhatsNew visible={whatsNew.visible} onClose={whatsNew.close} />
               )}
             </KidProvider>
           </ToastProvider>

@@ -40,7 +40,7 @@ const CHANCE_TONE: Record<PrizeChance, 'primary' | 'warning' | 'danger'> = {
   uncommon: 'warning',
   rare: 'danger',
 };
-const EMOJIS = ['🍦', '🍫', '🍩', '📺', '🎮', '📖', '🍕', '🛝', '🎨', '🛌', '💃', '🎟️', '🧸', '🌟'];
+const EMOJIS = ['🍦', '🍫', '🍩', '📺', '🎮', '📖', '🍕', '🛝', '🎨', '🛌', '🎟️', '🧸', '🌟'];
 
 export default function WheelEditorScreen() {
   const {

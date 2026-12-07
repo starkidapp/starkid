@@ -194,8 +194,18 @@ export function readyMadeWheel(): Prize[] {
     p("story", "📖", "together", "common"),
     p("dinner", "🍕", "privilege", "uncommon"),
     p("star5", "🌟", "stars", "rare", 5),
-    p("dance", "💃", "together", "common"),
   ];
+}
+
+/** Ready-made prizes that were removed from the app; dropped from wheels saved before that. */
+const RETIRED_PRIZE_IDS = ["ready-dance"];
+
+function withoutRetiredPrizes(wheel: Wheel): Wheel {
+  if (!Array.isArray(wheel?.prizes)) return wheel;
+  const prizes = wheel.prizes.filter((p) => !RETIRED_PRIZE_IDS.includes(p.id));
+  // A wheel needs at least 2 prizes switched on, so leave it alone if this would break it.
+  if (prizes.length === wheel.prizes.length || prizes.filter((p) => p.on).length < 2) return wheel;
+  return { ...wheel, prizes };
 }
 
 const KidContext = createContext<KidContextType | undefined>(undefined);
@@ -247,7 +257,7 @@ function toLists(data: any): Lists {
     tasks: data?.tasks || [],
     completions: data?.completions || [],
     competitions: data?.competitions || [],
-    wheels: data?.wheels || [],
+    wheels: (data?.wheels || []).map(withoutRetiredPrizes),
     spins: data?.spins || [],
     spinCredits: data?.spinCredits || [],
   };

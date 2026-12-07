@@ -26,7 +26,8 @@
   "submit": {
     "production": {
       "ios": {
-        "appleId": "starkid.app@gmail.com"
+        "appleId": "starkid.app@gmail.com",
+        "ascAppId": "6824830284"
       }
     }
   }
