@@ -57,6 +57,10 @@ const SCREENS = [
   { raw: "kids-picker", title: ["A profile for", "every child"], sub: "Each kid unlocks with their own PIN" },
   { raw: "parent", title: ["Parents stay", "in control"], sub: "Add kids, tasks, bonuses and more" },
   { raw: "leaderboard", title: ["Friendly family", "challenges"], sub: "See who is the top star this round" },
+  // Spin wheel. iPhone captures only, so these are skipped for sizes that use raw-ipad.
+  { raw: "spin-wheel", title: ["Finish tasks,", "spin the wheel"], sub: "Every slice is a prize" },
+  { raw: "spin-won", title: ["Win prizes", "kids really want"], sub: "Treats, screen time and bonus stars" },
+  { raw: "spin-prizes", title: ["You choose", "every prize"], sub: "A wheel for each kid, earned by effort" },
 ];
 
 const SHOT_SIZES = [
@@ -305,8 +309,13 @@ async function run() {
     const dir = path.join(SHOTS_OUT, size.dir);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; i < SCREENS.length; i++) await screenshot(size, SCREENS[i], i);
-    console.log(`✅ ${size.dir} (${size.w}×${size.h}) × ${SCREENS.length}`);
+    let made = 0;
+    for (let i = 0; i < SCREENS.length; i++) {
+      if (!fs.existsSync(path.join(RAW_DIR, size.raw ?? "raw", `${SCREENS[i].raw}.png`))) continue;
+      await screenshot(size, SCREENS[i], i);
+      made++;
+    }
+    console.log(`✅ ${size.dir} (${size.w}×${size.h}) × ${made}`);
   }
 }
 
