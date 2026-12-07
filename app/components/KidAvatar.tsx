@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, View } from "react-native";
-import { AppText, Avatar, StarBadge } from "@/components/ui";
+import { AppText, Avatar } from "@/components/ui";
 import { colors, palette, radii, shadows, spacing } from "@/constants/theme";
 import { capitalizeWords } from "../utils/textUtils";
 
@@ -42,13 +42,15 @@ export default function KidAvatar({
           <View pointerEvents="none" style={[styles.cornerRing, { borderColor: tint.main }]} />
         </>
       ) : null}
-      <Avatar emoji={item.avatar} size="lg" selected={selected} crowned={crowned} style={styles.avatar} />
+      <Avatar emoji={item.avatar} size="md" selected={selected} crowned={crowned} style={styles.avatar} />
 
-      <AppText variant="bodyStrong" align="center" numberOfLines={1} style={styles.name}>
+      <AppText variant="caption" align="center" numberOfLines={1} style={styles.name}>
         {capitalizeWords(item.name)}
       </AppText>
 
-      <StarBadge count={challengeStars} size="sm" />
+      <AppText variant="caption" align="center" numberOfLines={1} style={styles.stars}>
+        {`⭐ ${challengeStars}`}
+      </AppText>
 
       {bonusCount > 0 || penaltyCount > 0 ? (
         <View style={styles.metaRow}>
@@ -67,12 +69,13 @@ export default function KidAvatar({
 const styles = StyleSheet.create({
   container: {
     alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: spacing.lg,
-    paddingHorizontal: spacing.md,
+    gap: 2,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.sm,
+    paddingHorizontal: spacing.xs,
     borderRadius: radii.lg,
     backgroundColor: colors.card,
-    width: 124,
+    width: 86,
     overflow: "hidden",
     borderWidth: 2,
     borderColor: "transparent",
@@ -84,26 +87,27 @@ const styles = StyleSheet.create({
   },
   cornerCircle: {
     position: "absolute",
-    top: -26,
-    right: -26,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    top: -18,
+    right: -18,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     opacity: 0.25,
   },
   cornerRing: {
     position: "absolute",
-    bottom: -18,
-    left: -18,
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    borderWidth: 4,
+    bottom: -14,
+    left: -14,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 3,
     opacity: 0.25,
   },
   pressed: { opacity: 0.9, transform: [{ scale: 0.97 }] },
   // Room for the leader's crown, kept on every card so they line up.
-  avatar: { marginTop: spacing.lg },
-  name: { maxWidth: 104 },
+  avatar: { marginTop: 20, marginBottom: spacing.xs },
+  name: { maxWidth: 76, fontWeight: "700", color: colors.text },
+  stars: { fontWeight: "800", color: "#9A6400" },
   metaRow: { flexDirection: "row", gap: spacing.sm },
 });

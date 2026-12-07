@@ -348,7 +348,11 @@
     "no_tasks_msg": "A parent can add tasks from the Parent dashboard.",
     "enter_pin": "Enter your 4-digit PIN",
     "cancel": "Cancel",
-    "unlock": "Unlock"
+    "unlock": "Unlock",
+    "penalties_short": "Penalties",
+    "day_today": "Today",
+    "day_yesterday": "Yesterday",
+    "close": "Close"
   },
   "dash": {
     "setup_title_both": "Let's get started! 🌟",

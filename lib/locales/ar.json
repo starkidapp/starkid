@@ -348,7 +348,11 @@
     "no_tasks_msg": "يمكن لولي الأمر إضافة المهام من لوحة ولي الأمر.",
     "enter_pin": "أدخل رمزك المكوّن من 4 أرقام",
     "cancel": "إلغاء",
-    "unlock": "فتح"
+    "unlock": "فتح",
+    "penalties_short": "الخصومات",
+    "day_today": "اليوم",
+    "day_yesterday": "أمس",
+    "close": "إغلاق"
   },
   "dash": {
     "setup_title_both": "لنبدأ! 🌟",

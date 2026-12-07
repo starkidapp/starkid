@@ -7,8 +7,10 @@ import {
   Alert,
   FlatList,
   LayoutAnimation,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   UIManager,
   View,
@@ -32,7 +34,7 @@ import ScreenHeader from '../components/ScreenHeader';
 import SpinWheel, { prizeLabel } from '../components/SpinWheel';
 import StarCelebration, { type Celebration } from '../components/StarCelebration';
 import { spinDaysFor, useKids, type Kid, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
-import { t } from "@/lib/i18n";
+import { currentLocale, isRTL, t } from "@/lib/i18n";
 import { useToast } from '../context/ToastContext';
 
 // Each task gets its own colour so the list reads as a rainbow, not a grey stack.
@@ -51,7 +53,6 @@ export default function KidScreen() {
     tasks,
     toggleCompletion,
     hasCompletedToday,
-    getKidStars,
     getChallengeStars,
     getLeaderIds,
     completions,
@@ -67,6 +68,8 @@ export default function KidScreen() {
   const [selectedKid, setSelectedKid] = useState<Kid | null>(null);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [pinModalVisible, setPinModalVisible] = useState(false);
+  // Which full list (bonuses or penalties) is open in the bottom sheet.
+  const [rewardSheet, setRewardSheet] = useState<RewardTone | null>(null);
   const [pinValue, setPinValue] = useState('');
   const [pinTargetId, setPinTargetId] = useState<string | null>(null);
 
@@ -190,6 +193,7 @@ export default function KidScreen() {
     ? completions.filter((c) => c.kidId === selectedKid.id && c.isPenalty)
     : [];
   const penaltyTotal = penalties.reduce((s, n) => s + (n.stars || 0), 0);
+  const bonusTotal = bonuses.reduce((s, n) => s + (n.stars || 0), 0);
 
   return (
     <View style={{ flex: 1 }}>
@@ -243,20 +247,6 @@ export default function KidScreen() {
                 }
               />
 
-              {selectedKid ? (
-                <BubbleBanner colors={[palette.accent, palette.star]}>
-                  <View style={styles.totals}>
-                    <AppText variant="label" color="rgba(255,255,255,0.95)">
-                      {t('kidScreen.total_stars')}
-                    </AppText>
-                    <AppText variant="display" color="#fff">
-                      {getKidStars(selectedKid.id)} ⭐
-                    </AppText>
-                  </View>
-                  <AppText style={styles.trophy}>🏆</AppText>
-                </BubbleBanner>
-              ) : null}
-
               {selectedKid && canSpin && (daily || spinTasks.length > 0 || spinsLeft > 0) ? (
                 <SpinCard
                   spinsLeft={spinsLeft}
@@ -268,33 +258,26 @@ export default function KidScreen() {
 
               {selectedKid && myPrizes.length > 0 ? <MyPrizes wins={myPrizes} /> : null}
 
-              {selectedKid && bonuses.length > 0 ? (
-                <View style={styles.section}>
-                  <SectionHeader title={t('kidScreen.bonuses')} emoji="🎊" />
-                  {bonuses.map((b) => (
-                    <RewardRow
-                      key={b.id}
+              {selectedKid && (bonuses.length > 0 || penalties.length > 0) ? (
+                <View style={styles.rewardPills}>
+                  {bonuses.length > 0 ? (
+                    <RewardPill
                       tone="success"
-                      amount={`+${b.stars}`}
-                      title={b.reason || t('kidScreen.bonus')}
-                      date={b.date}
+                      label={t('kidScreen.bonuses')}
+                      count={bonuses.length}
+                      total={`+${bonusTotal}`}
+                      onPress={() => setRewardSheet('success')}
                     />
-                  ))}
-                </View>
-              ) : null}
-
-              {selectedKid && penalties.length > 0 ? (
-                <View style={styles.section}>
-                  <SectionHeader title={t('kidScreen.penalties')} emoji="⚠️" />
-                  {penalties.map((p) => (
-                    <RewardRow
-                      key={p.id}
+                  ) : null}
+                  {penalties.length > 0 ? (
+                    <RewardPill
                       tone="danger"
-                      amount={`-${p.stars}`}
-                      title={p.reason || t('kidScreen.penalty')}
-                      date={p.date}
+                      label={t('kidScreen.penalties_short')}
+                      count={penalties.length}
+                      total={`-${penaltyTotal}`}
+                      onPress={() => setRewardSheet('danger')}
                     />
-                  ))}
+                  ) : null}
                 </View>
               ) : null}
 
@@ -451,6 +434,13 @@ export default function KidScreen() {
         }}
       />
 
+      <RewardSheet
+        tone={rewardSheet}
+        items={rewardSheet === 'danger' ? penalties : bonuses}
+        total={rewardSheet === 'danger' ? `-${penaltyTotal}` : `+${bonusTotal}`}
+        onClose={() => setRewardSheet(null)}
+      />
+
       <Dialog
         visible={pinModalVisible}
         onClose={() => setPinModalVisible(false)}
@@ -600,30 +590,140 @@ function MyPrizes({ wins }: { wins: SpinWin[] }) {
   );
 }
 
-function RewardRow({
+type RewardTone = 'success' | 'danger';
+type RewardItem = { id: string; stars?: number; reason?: string; date: string };
+
+const REWARD_TONES = {
+  success: { soft: palette.successSoft, main: palette.success, ink: '#02795B', icon: 'star' },
+  danger: { soft: palette.dangerSoft, main: palette.danger, ink: '#C22E51', icon: 'warning' },
+} as const;
+
+/** One-line summary of all bonuses (or penalties); opens the full list. Stays the same height however many there are. */
+function RewardPill({
   tone,
-  amount,
-  title,
-  date,
+  label,
+  count,
+  total,
+  onPress,
 }: {
-  tone: 'success' | 'danger';
-  amount: string;
-  title: string;
-  date: string;
+  tone: RewardTone;
+  label: string;
+  count: number;
+  total: string;
+  onPress: () => void;
 }) {
+  const c = REWARD_TONES[tone];
   return (
-    <Card tone={tone} accentBar style={styles.rewardRow} padding="md">
-      <Badge tone={tone === 'success' ? 'success' : 'danger'}>{amount}</Badge>
-      <View style={{ flex: 1 }}>
-        <AppText variant="bodyStrong">{title}</AppText>
-        <AppText variant="caption" color="textMuted">
-          {date}
-        </AppText>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${count}, ${total}`}
+      style={({ pressed }) => [
+        styles.rewardPill,
+        { backgroundColor: c.soft, borderColor: c.main },
+        pressed && { opacity: 0.8 },
+      ]}
+    >
+      <View style={styles.rewardPillIcon}>
+        <Ionicons name={c.icon} size={18} color={c.main} />
       </View>
-      <Badge tone="neutral" size="sm" style={styles.centered}>
-        {t('kidScreen.view_only')}
-      </Badge>
-    </Card>
+      <View style={{ flex: 1 }}>
+        <AppText variant="caption" style={{ color: c.ink, fontWeight: '700' }} numberOfLines={1}>
+          {label}
+        </AppText>
+        <AppText style={[styles.rewardPillTotal, { color: c.ink }]}>{total} ⭐</AppText>
+      </View>
+      <View style={styles.rewardPillEnd}>
+        <View style={[styles.rewardPillCount, { backgroundColor: c.ink }]}>
+          <AppText style={styles.rewardPillCountText}>{count}</AppText>
+        </View>
+        <Ionicons name={isRTL() ? 'chevron-back' : 'chevron-forward'} size={16} color={c.ink} />
+      </View>
+    </Pressable>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+function dayLabel(date: string) {
+  const now = new Date();
+  if (date === dayKey(now)) return t('kidScreen.day_today');
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (date === dayKey(y)) return t('kidScreen.day_yesterday');
+  const d = new Date(`${date}T00:00:00`);
+  if (isNaN(d.getTime())) return date;
+  try {
+    return d.toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
+  } catch {
+    return date;
+  }
+}
+
+/** Bottom sheet with every bonus (or penalty), newest day first. */
+function RewardSheet({
+  tone,
+  items,
+  total,
+  onClose,
+}: {
+  tone: RewardTone | null;
+  items: RewardItem[];
+  total: string;
+  onClose: () => void;
+}) {
+  // Keep the last tone while the sheet slides away, so it doesn't flip colour on close.
+  const lastTone = useRef<RewardTone>('success');
+  if (tone) lastTone.current = tone;
+  const shown = lastTone.current;
+  const c = REWARD_TONES[shown];
+  const days = [...new Set(items.map((i) => i.date))].sort().reverse();
+  return (
+    <Modal visible={tone !== null} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('kidScreen.close')} />
+        <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
+          <View style={styles.sheetHeader}>
+            <View style={[styles.sheetIcon, { backgroundColor: c.soft }]}>
+              <Ionicons name={c.icon} size={22} color={c.main} />
+            </View>
+            <AppText variant="title" style={{ flex: 1 }} numberOfLines={1}>
+              {shown === 'success' ? t('kidScreen.bonuses') : t('kidScreen.penalties_short')}
+            </AppText>
+            <View style={[styles.sheetTotal, { backgroundColor: c.soft }]}>
+              <AppText style={{ color: c.ink, fontWeight: '800' }}>{total} ⭐</AppText>
+            </View>
+            <Pressable onPress={onClose} hitSlop={10} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel={t('kidScreen.close')}>
+              <Ionicons name="close" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.sheetList} showsVerticalScrollIndicator={false}>
+            {days.map((day) => (
+              <View key={day} style={{ gap: spacing.sm }}>
+                <AppText variant="caption" color="textMuted" style={{ fontWeight: '800' }}>
+                  {dayLabel(day)}
+                </AppText>
+                {items
+                  .filter((i) => i.date === day)
+                  .map((i) => (
+                    <View key={i.id} style={[styles.sheetRow, { backgroundColor: c.soft }]}>
+                      <AppText variant="bodyStrong" style={{ flex: 1 }}>
+                        {i.reason || t(shown === 'success' ? 'kidScreen.bonus' : 'kidScreen.penalty')}
+                      </AppText>
+                      <AppText style={{ color: c.ink, fontWeight: '800' }}>
+                        {shown === 'success' ? '+' : '-'}
+                        {i.stars ?? 0} ⭐
+                      </AppText>
+                    </View>
+                  ))}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -657,11 +757,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  list: { padding: spacing.xl, paddingBottom: spacing['4xl'] },
+  list: { padding: spacing.xl, paddingTop: spacing.xs, paddingBottom: spacing['4xl'] },
   header: { gap: spacing.lg },
-  kidRow: { gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg },
-  totals: { flex: 1, alignItems: 'flex-start', gap: spacing.xs },
-  trophy: { fontSize: 44 },
+  // Centred while every kid fits; with more kids it scrolls from the start edge as usual.
+  kidRow: { flexGrow: 1, justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -741,5 +840,62 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   prizeEmoji: { fontSize: 26, lineHeight: 32 },
-  rewardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  rewardPills: { flexDirection: 'row', gap: spacing.sm },
+  rewardPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1.5,
+    borderRadius: radii.lg,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  rewardPillIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rewardPillTotal: { fontSize: 18, fontWeight: '800' },
+  rewardPillEnd: { alignItems: 'center', gap: 4 },
+  rewardPillCount: { minWidth: 26, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 13, alignItems: 'center' },
+  rewardPillCountText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
+  sheet: {
+    maxHeight: '75%',
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: spacing.sm,
+  },
+  sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: palette.cloud },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  sheetIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  sheetTotal: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: 999 },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: palette.cloud,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetList: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xl * 2, gap: spacing.lg },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderRadius: radii.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+  },
 });
