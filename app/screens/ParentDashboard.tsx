@@ -952,6 +952,8 @@ export default function ParentDashboard() {
                 value={setupPin}
                 onChangeText={(v) => setSetupPin(v.replace(/[^0-9]/g, "").slice(0, 4))}
                 keyboardType="number-pad"
+                secureTextEntry
+                maxLength={4}
                 style={styles.input}
               />
               <TextInput
@@ -959,6 +961,8 @@ export default function ParentDashboard() {
                 value={setupConfirmPin}
                 onChangeText={(v) => setSetupConfirmPin(v.replace(/[^0-9]/g, "").slice(0, 4))}
                 keyboardType="number-pad"
+                secureTextEntry
+                maxLength={4}
                 style={styles.input}
               />
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1342,6 +1346,8 @@ export default function ParentDashboard() {
                   value={parentPinInput}
                   onChangeText={(v) => setParentPinInput(v.replace(/[^0-9]/g, "").slice(0, 4))}
                   keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={4}
                   style={styles.input}
                 />
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1365,6 +1371,8 @@ export default function ParentDashboard() {
                   value={setupPin}
                   onChangeText={(v) => setSetupPin(v.replace(/[^0-9]/g, "").slice(0, 4))}
                   keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={4}
                   style={styles.input}
                 />
                 <TextInput
@@ -1372,6 +1380,8 @@ export default function ParentDashboard() {
                   value={setupConfirmPin}
                   onChangeText={(v) => setSetupConfirmPin(v.replace(/[^0-9]/g, "").slice(0, 4))}
                   keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={4}
                   style={styles.input}
                 />
                 <View style={{ flexDirection: "row", gap: 8 }}>

@@ -2,6 +2,7 @@
 
 import { AppText, Button, TextField } from "@/components/ui";
 import { auth, db } from "@/lib/firebase/config";
+import { WHATSAPP_LOGIN_ENABLED } from "@/lib/whatsappAuth";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
@@ -203,17 +204,21 @@ export default function RegisterScreen() {
         style={{ marginTop: 4 }}
       />
 
-      <AppText variant="caption" color="textMuted" align="center">
-        {t("whatsapp.or")}
-      </AppText>
-      <Button
-        title={t("whatsapp.signup")}
-        variant="whatsapp"
-        leftIcon="logo-whatsapp"
-        onPress={() => router.push("/screens/WhatsAppAuthScreen")}
-        fullWidth
-        playful
-      />
+      {WHATSAPP_LOGIN_ENABLED && (
+        <>
+          <AppText variant="caption" color="textMuted" align="center">
+            {t("whatsapp.or")}
+          </AppText>
+          <Button
+            title={t("whatsapp.signup")}
+            variant="whatsapp"
+            leftIcon="logo-whatsapp"
+            onPress={() => router.push("/screens/WhatsAppAuthScreen")}
+            fullWidth
+            playful
+          />
+        </>
+      )}
     </AuthScreen>
   );
 }

@@ -77,3 +77,9 @@ export function whatsappErrorMessage(error: any): string {
   }
   return t("whatsapp.err_generic");
 }
+
+/**
+ * WhatsApp sign-in / sign-up buttons on the login and register screens.
+ * Hidden for now; set to true to bring them back.
+ */
+export const WHATSAPP_LOGIN_ENABLED = false;

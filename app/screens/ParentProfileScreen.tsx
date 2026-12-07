@@ -531,6 +531,7 @@ export default function ParentProfileScreen() {
             placeholder="••••"
             keyboardType="number-pad"
             maxLength={4}
+            secureToggle
           />
           <TextField
             label={t("profile.confirm_code")}
@@ -539,6 +540,7 @@ export default function ParentProfileScreen() {
             placeholder="••••"
             keyboardType="number-pad"
             maxLength={4}
+            secureToggle
             error={pinMismatch ? t("profile.codes_no_match") : undefined}
           />
           <Button
