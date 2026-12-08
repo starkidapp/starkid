@@ -47,7 +47,9 @@ export default function ParentDashboard() {
     addPenalty,
     resetCompetition,
     spins,
+    getPendingNotes,
   } = useKids();
+  const notesWaiting = kids.reduce((a, k) => a + getPendingNotes(k.id).length, 0);
   const prizesWaiting = spins.filter(
     (w) => w.status === "waiting" && kids.some((k) => k.id === w.kidId),
   ).length;
@@ -466,6 +468,23 @@ export default function ParentDashboard() {
                 {prizesWaiting > 0
                   ? t("wheel.dash_waiting", { count: prizesWaiting })
                   : t("wheel.dash_sub")}
+              </Text>
+            </View>
+            <Text style={styles.leaderChevron}>›</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.leaderRow, styles.notesRow]}
+            activeOpacity={0.8}
+            onPress={() => router.push("/screens/NotesScreen")}
+          >
+            <Text style={styles.leaderEmoji}>📝</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.leaderLabel, styles.notesLabel]}>{t("notes.dash_label")}</Text>
+              <Text style={styles.leaderName} numberOfLines={1}>
+                {notesWaiting > 0
+                  ? t("notes.dash_waiting", { count: notesWaiting })
+                  : t("notes.dash_sub")}
               </Text>
             </View>
             <Text style={styles.leaderChevron}>›</Text>
@@ -1450,6 +1469,8 @@ const styles = StyleSheet.create({
   leaderEmoji: { fontSize: 22 },
   wheelRow: { backgroundColor: palette.primarySoft },
   wheelLabel: { color: palette.primaryDark },
+  notesRow: { backgroundColor: "#FFF6CC" },
+  notesLabel: { color: "#7A5600" },
   leaderLabel: { fontSize: 11, fontWeight: "700", color: "#8A5B00", letterSpacing: 0.4 },
   leaderName: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 2 },
   leaderChevron: { fontSize: 22, color: colors.textFaint },

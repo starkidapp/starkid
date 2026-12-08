@@ -34,7 +34,9 @@ export default function ScreenHeader({
 
   const handleBack = () => {
     if (onBackPress) onBackPress();
-    else router.back();
+    // Opened directly (a link, a notification, a reload): there is no screen to go back to, so go home.
+    else if (router.canGoBack()) router.back();
+    else router.replace("/");
   };
 
   return (

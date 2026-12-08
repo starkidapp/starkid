@@ -57,6 +57,37 @@ export type Competition = {
   secondPlace?: { kidId: string; name: string };
 };
 
+/** How the kid answers a note. */
+export type NoteAnswer = "got_it" | "done" | "ok";
+/**
+ * A message from a parent that the kid answers with one tap.
+ * `kidIds` missing = every kid. `once` stays until answered; `daily` and `days` (weekdays, 0 = Sunday)
+ * come back fresh on each of their days and are gone at the end of that day.
+ */
+export type Note = {
+  id: string;
+  text: string;
+  kidIds?: string[];
+  repeat: "once" | "daily" | "days";
+  days?: number[];
+  answer: NoteAnswer;
+  /** First day the note shows (YYYY-MM-DD). */
+  startDate: string;
+  createdAt: number;
+  /** Set when a parent stops the note: kids no longer see it, the answers stay as history. */
+  stoppedAt?: number;
+};
+/** One kid's answer to a note; for repeating notes, one per day. */
+export type NoteReply = { id: string; noteId: string; kidId: string; date: string; at: number };
+
+/** Is this note meant for this kid on this day (whether or not it was answered)? */
+export function noteIsDue(note: Note, kidId: string, day: string) {
+  if (note.kidIds && !note.kidIds.includes(kidId)) return false;
+  if (day < note.startDate) return false;
+  if (note.repeat === "days") return (note.days || []).includes(new Date(day + "T00:00:00Z").getUTCDay());
+  return true;
+}
+
 type KidContextType = {
   kids: Kid[];
   tasks: Task[];
@@ -95,6 +126,17 @@ type KidContextType = {
     subtaskId: string,
   ) => boolean;
   resetCompetition: () => void;
+  notes: Note[];
+  noteReplies: NoteReply[];
+  addNote: (note: Pick<Note, "text" | "kidIds" | "repeat" | "days" | "answer">) => void;
+  /** Stop showing a note to kids; it moves to the parent's history. */
+  stopNote: (noteId: string) => void;
+  deleteNote: (noteId: string) => void;
+  /** Notes this kid still has to answer today, newest first. */
+  getPendingNotes: (kidId: string) => Note[];
+  answerNote: (noteId: string, kidId: string) => void;
+  /** The kid's answer to a note on `day` (for a one-time note, their answer on any day). */
+  getNoteReply: (note: Note, kidId: string, day: string) => NoteReply | undefined;
   /** Every prize won on the spin wheel, oldest first. */
   spins: SpinWin[];
   /** The prizes on this kid's wheel (the ready-made wheel until a parent edits it). */
@@ -224,12 +266,14 @@ type Lists = {
   wheels: Wheel[];
   spins: SpinWin[];
   spinCredits: SpinCredit[];
+  notes: Note[];
+  noteReplies: NoteReply[];
 };
 type ListName = keyof Lists;
 /** Per-list update functions. Each is pure: it gets the current list and returns the next one. */
 type Changes = { [K in ListName]?: (current: Lists[K]) => Lists[K] };
 
-const EMPTY: Lists = { kids: [], tasks: [], completions: [], competitions: [], wheels: [], spins: [], spinCredits: [] };
+const EMPTY: Lists = { kids: [], tasks: [], completions: [], competitions: [], wheels: [], spins: [], spinCredits: [], notes: [], noteReplies: [] };
 
 /** Normalise a Firestore `parents/{uid}` document into the four lists. */
 function toLists(data: any): Lists {
@@ -260,6 +304,8 @@ function toLists(data: any): Lists {
     wheels: (data?.wheels || []).map(withoutRetiredPrizes),
     spins: data?.spins || [],
     spinCredits: data?.spinCredits || [],
+    notes: data?.notes || [],
+    noteReplies: data?.noteReplies || [],
   };
 }
 
@@ -324,7 +370,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
   const [lists, setLists] = useState<Lists>(EMPTY);
   // Always-current copy of `lists`, so actions never work from a stale render.
   const latest = useRef<Lists>(EMPTY);
-  const { kids, tasks, completions, competitions, wheels, spins, spinCredits } = lists;
+  const { kids, tasks, completions, competitions, wheels, spins, spinCredits, notes, noteReplies } = lists;
 
   const replaceLists = (next: Lists) => {
     latest.current = next;
@@ -399,6 +445,12 @@ export function KidProvider({ children }: { children: ReactNode }) {
       wheels: (s) => s.filter((wheel) => wheel.kidId !== id),
       spins: (s) => s.filter((spin) => spin.kidId !== id),
       spinCredits: (s) => s.filter((credit) => credit.kidId !== id),
+      noteReplies: (s) => s.filter((reply) => reply.kidId !== id),
+      // Notes written only for this kid go too; notes shared with other kids just lose them.
+      notes: (s) =>
+        s
+          .map((note) => (note.kidIds ? { ...note, kidIds: note.kidIds.filter((k) => k !== id) } : note))
+          .filter((note) => !note.kidIds || note.kidIds.length > 0),
     });
   }
 
@@ -710,6 +762,53 @@ export function KidProvider({ children }: { children: ReactNode }) {
     mutate({
       competitions: (s) => [...s, competition],
       completions: () => [],
+      // Prizes the kid already got (stars, or ones a parent marked as given) start fresh too.
+      // Prizes still waiting for a parent stay, so the kid doesn't lose them.
+      spins: (s) => s.filter((w) => w.status === "waiting"),
+    });
+  }
+
+  function addNote(input: Pick<Note, "text" | "kidIds" | "repeat" | "days" | "answer">) {
+    const note: Note = { ...input, id: newId(), startDate: today(), createdAt: Date.now() };
+    mutate({ notes: (s) => [...s, note] });
+  }
+
+  function stopNote(noteId: string) {
+    mutate({ notes: (s) => s.map((n) => (n.id === noteId ? { ...n, stoppedAt: Date.now() } : n)) });
+  }
+
+  function deleteNote(noteId: string) {
+    mutate({
+      notes: (s) => s.filter((n) => n.id !== noteId),
+      noteReplies: (s) => s.filter((r) => r.noteId !== noteId),
+    });
+  }
+
+  function getNoteReply(note: Note, kidId: string, day: string) {
+    return noteReplies.find(
+      (r) => r.noteId === note.id && r.kidId === kidId && (note.repeat === "once" || r.date === day),
+    );
+  }
+
+  function getPendingNotes(kidId: string) {
+    const day = today();
+    return notes
+      .filter((n) => !n.stoppedAt && noteIsDue(n, kidId, day) && !getNoteReply(n, kidId, day))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  function answerNote(noteId: string, kidId: string) {
+    const day = today();
+    const reply: NoteReply = { id: newId(), noteId, kidId, date: day, at: Date.now() };
+    // Daily notes add an answer every day, so answers older than a month are dropped
+    // (one-time notes keep theirs: that answer is what stops them showing again).
+    const oldest = addDays(day, -30);
+    mutate({
+      noteReplies: (s) => {
+        if (s.some((r) => r.noteId === noteId && r.kidId === kidId && r.date === day)) return s;
+        const onceIds = new Set(latest.current.notes.filter((n) => n.repeat === "once").map((n) => n.id));
+        return [...s.filter((r) => r.date >= oldest || onceIds.has(r.noteId)), reply];
+      },
     });
   }
 
@@ -738,6 +837,14 @@ export function KidProvider({ children }: { children: ReactNode }) {
         getLeaderIds,
         hasCompletedToday,
         resetCompetition,
+        notes,
+        noteReplies,
+        addNote,
+        stopNote,
+        deleteNote,
+        getPendingNotes,
+        answerNote,
+        getNoteReply,
         spins,
         getWheel,
         saveWheel,

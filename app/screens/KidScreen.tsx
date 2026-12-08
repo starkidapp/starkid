@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   FlatList,
   LayoutAnimation,
   Modal,
@@ -33,7 +33,7 @@ import KidAvatar from '../components/KidAvatar';
 import ScreenHeader from '../components/ScreenHeader';
 import SpinWheel, { prizeLabel } from '../components/SpinWheel';
 import StarCelebration, { type Celebration } from '../components/StarCelebration';
-import { spinDaysFor, useKids, type Kid, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
+import { spinDaysFor, useKids, type Kid, type Note, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
 import { currentLocale, isRTL, t } from "@/lib/i18n";
 import { useToast } from '../context/ToastContext';
 
@@ -47,7 +47,6 @@ const TASK_COLORS = [
 ] as const;
 
 export default function KidScreen() {
-  const router = useRouter();
   const {
     kids,
     tasks,
@@ -58,6 +57,8 @@ export default function KidScreen() {
     completions,
     getAvailableSpins,
     getSpinProgress,
+    getPendingNotes,
+    answerNote,
     isDailySpinOn,
     hasDailySpinToday,
     recordSpin,
@@ -70,6 +71,7 @@ export default function KidScreen() {
   const [pinModalVisible, setPinModalVisible] = useState(false);
   // Which full list (bonuses or penalties) is open in the bottom sheet.
   const [rewardSheet, setRewardSheet] = useState<RewardTone | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [pinValue, setPinValue] = useState('');
   const [pinTargetId, setPinTargetId] = useState<string | null>(null);
 
@@ -195,6 +197,7 @@ export default function KidScreen() {
   const penaltyTotal = penalties.reduce((s, n) => s + (n.stars || 0), 0);
   const bonusTotal = bonuses.reduce((s, n) => s + (n.stars || 0), 0);
   const waitingPrizes = myPrizes.filter((w) => w.status === 'waiting').length;
+  const pendingNotes = selectedKid ? getPendingNotes(selectedKid.id) : [];
   const pillCount = [bonuses, penalties, myPrizes].filter((l) => l.length > 0).length;
 
   return (
@@ -202,7 +205,6 @@ export default function KidScreen() {
       <PlayfulBackground />
       <ScreenHeader
         title={selectedKid ? selectedKid.name : t('kidScreen.who_are_you')}
-        onBackPress={() => router.back()}
         transparent
       />
       <Screen padded={false} topInset={false} background="transparent">
@@ -256,6 +258,10 @@ export default function KidScreen() {
                   goals={spinTasks.map((tk) => ({ task: tk, ...getSpinProgress(selectedKid.id, tk) }))}
                   onSpin={openWheel}
                 />
+              ) : null}
+
+              {selectedKid && pendingNotes.length > 0 ? (
+                <NotesLine notes={pendingNotes} onPress={() => setNotesOpen(true)} />
               ) : null}
 
               {selectedKid && pillCount > 0 ? (
@@ -446,6 +452,19 @@ export default function KidScreen() {
         }}
       />
 
+      <NotesSheet
+        visible={notesOpen && pendingNotes.length > 0}
+        notes={pendingNotes}
+        onAnswer={(note) => {
+          if (!selectedKid) return;
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          answerNote(note.id, selectedKid.id);
+          // The last answer empties the list, which closes the sheet.
+          if (pendingNotes.length <= 1) setNotesOpen(false);
+        }}
+        onClose={() => setNotesOpen(false)}
+      />
+
       <RewardSheet
         tone={rewardSheet}
         items={rewardSheet === 'danger' ? penalties : bonuses}
@@ -575,6 +594,114 @@ function SpinCard({
         </Card>
       ))}
     </View>
+  );
+}
+
+const NOTE_INK = '#7A5600';
+const NOTE_SOFT = '#FFF6CC';
+
+/**
+ * One slim line for every note the kid still has to answer: the count and the start of the
+ * newest one. Always one row tall, so notes never push the tasks down; opens the full list.
+ */
+function NotesLine({ notes, onPress }: { notes: Note[]; onPress: () => void }) {
+  // A gentle pulse so a new note isn't missed.
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 700, useNativeDriver: true }),
+        Animated.delay(1200),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] });
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={t('notes.kid_count', { count: notes.length })}
+      style={({ pressed }) => [styles.notesLine, pressed && { opacity: 0.85 }]}
+    >
+      <Animated.View style={[styles.notesIcon, { transform: [{ scale }] }]}>
+        <Ionicons name="mail-unread" size={18} color={NOTE_INK} />
+      </Animated.View>
+      <View style={{ flex: 1 }}>
+        <AppText variant="caption" style={{ color: NOTE_INK, fontWeight: '800' }} numberOfLines={1}>
+          {t('notes.kid_title')}
+        </AppText>
+        <AppText variant="bodyStrong" numberOfLines={1}>
+          {notes[0].text}
+        </AppText>
+      </View>
+      <View style={[styles.rewardPillCount, { backgroundColor: NOTE_INK }]}>
+        <AppText style={styles.rewardPillCountText}>{notes.length}</AppText>
+      </View>
+      <Ionicons name={isRTL() ? 'chevron-back' : 'chevron-forward'} size={16} color={NOTE_INK} />
+    </Pressable>
+  );
+}
+
+/** Bottom sheet with every note waiting for this kid; each has one button to answer it. */
+function NotesSheet({
+  visible,
+  notes,
+  onAnswer,
+  onClose,
+}: {
+  visible: boolean;
+  notes: Note[];
+  onAnswer: (note: Note) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('kidScreen.close')} />
+        <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
+          <View style={styles.sheetHeader}>
+            <View style={[styles.sheetIcon, { backgroundColor: NOTE_SOFT }]}>
+              <Ionicons name="mail-unread" size={22} color={NOTE_INK} />
+            </View>
+            <AppText variant="title" style={{ flex: 1 }} numberOfLines={1}>
+              {t('notes.kid_title')}
+            </AppText>
+            <View style={[styles.sheetTotal, { backgroundColor: NOTE_SOFT }]}>
+              <AppText style={{ color: NOTE_INK, fontWeight: '800' }}>{notes.length}</AppText>
+            </View>
+            <Pressable onPress={onClose} hitSlop={10} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel={t('kidScreen.close')}>
+              <Ionicons name="close" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.sheetList} showsVerticalScrollIndicator={false}>
+            {notes.map((note) => (
+              <View key={note.id} style={styles.noteItem}>
+                <AppText variant="body" style={styles.noteText}>
+                  {note.text}
+                </AppText>
+                <View style={styles.noteFooter}>
+                  <AppText variant="caption" style={{ flex: 1, color: NOTE_INK, fontWeight: '700' }}>
+                    {note.repeat === 'daily' ? t('notes.kid_every_day') : note.repeat === 'days' ? t('notes.kid_today') : ''}
+                  </AppText>
+                  <Pressable
+                    onPress={() => onAnswer(note)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.noteAnswer, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}
+                  >
+                    <Ionicons name="checkmark" size={18} color="#fff" />
+                    <AppText style={styles.noteAnswerText}>{t(`notes.answer_${note.answer}`)}</AppText>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -906,6 +1033,45 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   prizeEmoji: { fontSize: 26, lineHeight: 32 },
+  notesLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: NOTE_SOFT,
+    borderWidth: 1.5,
+    borderColor: palette.star,
+    borderRadius: radii.lg,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  notesIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noteItem: {
+    gap: spacing.md,
+    backgroundColor: NOTE_SOFT,
+    borderRadius: radii.md,
+    borderLeftWidth: 5,
+    borderLeftColor: palette.star,
+    padding: spacing.md,
+  },
+  noteText: { fontSize: 17, lineHeight: 25, color: colors.text },
+  noteFooter: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  noteAnswer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#16A34A',
+    borderRadius: radii.pill,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  noteAnswerText: { color: '#fff', fontSize: 16, fontWeight: '800' },
   rewardPills: { flexDirection: 'row', gap: spacing.sm },
   rewardPill: {
     flex: 1,
