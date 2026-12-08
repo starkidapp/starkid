@@ -194,6 +194,8 @@ export default function KidScreen() {
     : [];
   const penaltyTotal = penalties.reduce((s, n) => s + (n.stars || 0), 0);
   const bonusTotal = bonuses.reduce((s, n) => s + (n.stars || 0), 0);
+  const waitingPrizes = myPrizes.filter((w) => w.status === 'waiting').length;
+  const pillCount = [bonuses, penalties, myPrizes].filter((l) => l.length > 0).length;
 
   return (
     <View style={{ flex: 1 }}>
@@ -256,16 +258,15 @@ export default function KidScreen() {
                 />
               ) : null}
 
-              {selectedKid && myPrizes.length > 0 ? <MyPrizes wins={myPrizes} /> : null}
-
-              {selectedKid && (bonuses.length > 0 || penalties.length > 0) ? (
+              {selectedKid && pillCount > 0 ? (
                 <View style={styles.rewardPills}>
                   {bonuses.length > 0 ? (
                     <RewardPill
                       tone="success"
                       label={t('kidScreen.bonuses')}
                       count={bonuses.length}
-                      total={`+${bonusTotal}`}
+                      total={`+${bonusTotal} ⭐`}
+                      compact={pillCount > 2}
                       onPress={() => setRewardSheet('success')}
                     />
                   ) : null}
@@ -274,8 +275,19 @@ export default function KidScreen() {
                       tone="danger"
                       label={t('kidScreen.penalties_short')}
                       count={penalties.length}
-                      total={`-${penaltyTotal}`}
+                      total={`-${penaltyTotal} ⭐`}
+                      compact={pillCount > 2}
                       onPress={() => setRewardSheet('danger')}
+                    />
+                  ) : null}
+                  {myPrizes.length > 0 ? (
+                    <RewardPill
+                      tone="prize"
+                      label={t('wheel.my_prizes')}
+                      count={waitingPrizes}
+                      total={`${myPrizes.length} 🎁`}
+                      compact={pillCount > 2}
+                      onPress={() => setRewardSheet('prize')}
                     />
                   ) : null}
                 </View>
@@ -437,7 +449,14 @@ export default function KidScreen() {
       <RewardSheet
         tone={rewardSheet}
         items={rewardSheet === 'danger' ? penalties : bonuses}
-        total={rewardSheet === 'danger' ? `-${penaltyTotal}` : `+${bonusTotal}`}
+        wins={myPrizes}
+        total={
+          rewardSheet === 'prize'
+            ? `${myPrizes.length} 🎁`
+            : rewardSheet === 'danger'
+              ? `-${penaltyTotal} ⭐`
+              : `+${bonusTotal} ⭐`
+        }
         onClose={() => setRewardSheet(null)}
       />
 
@@ -559,86 +578,91 @@ function SpinCard({
   );
 }
 
-/** Everything the kid won on the wheel: real-world prizes first while they wait for a parent. */
-function MyPrizes({ wins }: { wins: SpinWin[] }) {
-  const waiting = wins.filter((w) => w.status === 'waiting');
-  const received = wins.filter((w) => w.status === 'given').slice(0, 5);
-  return (
-    <View style={styles.section}>
-      <SectionHeader title={t('wheel.my_prizes')} emoji="🎁" />
-      {[...waiting, ...received].map((w) => (
-        <Card
-          key={w.id}
-          style={{ ...styles.spinCard, ...(w.status === 'waiting' ? styles.waitingCard : null) }}
-          padding="md"
-        >
-          <View style={styles.prizeCircle}>
-            <AppText style={styles.prizeEmoji}>{w.emoji}</AppText>
-          </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <AppText variant="bodyStrong">{prizeLabel(w)}</AppText>
-            <AppText variant="caption" color="textMuted">
-              {w.date}
-            </AppText>
-          </View>
-          <Badge tone={w.status === 'waiting' ? 'warning' : 'success'} size="sm" style={styles.centered}>
-            {w.status === 'waiting' ? t('wheel.waiting') : t('wheel.received')}
-          </Badge>
-        </Card>
-      ))}
-    </View>
-  );
-}
-
-type RewardTone = 'success' | 'danger';
+type RewardTone = 'success' | 'danger' | 'prize';
 type RewardItem = { id: string; stars?: number; reason?: string; date: string };
 
 const REWARD_TONES = {
   success: { soft: palette.successSoft, main: palette.success, ink: '#02795B', icon: 'star' },
   danger: { soft: palette.dangerSoft, main: palette.danger, ink: '#C22E51', icon: 'warning' },
+  prize: { soft: palette.primarySoft, main: palette.primary, ink: '#4B3FD6', icon: 'gift' },
 } as const;
 
-/** One-line summary of all bonuses (or penalties); opens the full list. Stays the same height however many there are. */
+/**
+ * One-line summary of all bonuses, penalties or wheel prizes; opens the full list.
+ * Stays the same height however many there are. `compact` stacks it for three in a row.
+ */
 function RewardPill({
   tone,
   label,
   count,
   total,
+  compact = false,
   onPress,
 }: {
   tone: RewardTone;
   label: string;
+  /** Number in the dark bubble; hidden when 0. */
   count: number;
   total: string;
+  compact?: boolean;
   onPress: () => void;
 }) {
   const c = REWARD_TONES[tone];
+  const bubble =
+    count > 0 ? (
+      <View style={[styles.rewardPillCount, { backgroundColor: c.ink }]}>
+        <AppText style={styles.rewardPillCountText}>{count}</AppText>
+      </View>
+    ) : null;
+  const chevron = <Ionicons name={isRTL() ? 'chevron-back' : 'chevron-forward'} size={16} color={c.ink} />;
+  const totalText = (
+    <AppText style={[styles.rewardPillTotal, compact && { fontSize: 16 }, { color: c.ink }]} numberOfLines={1}>
+      {total}
+    </AppText>
+  );
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${label}: ${count}, ${total}`}
+      accessibilityLabel={`${label}: ${total}`}
       style={({ pressed }) => [
         styles.rewardPill,
+        compact && styles.rewardPillCompact,
         { backgroundColor: c.soft, borderColor: c.main },
         pressed && { opacity: 0.8 },
       ]}
     >
-      <View style={styles.rewardPillIcon}>
-        <Ionicons name={c.icon} size={18} color={c.main} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <AppText variant="caption" style={{ color: c.ink, fontWeight: '700' }} numberOfLines={1}>
-          {label}
-        </AppText>
-        <AppText style={[styles.rewardPillTotal, { color: c.ink }]}>{total} ⭐</AppText>
-      </View>
-      <View style={styles.rewardPillEnd}>
-        <View style={[styles.rewardPillCount, { backgroundColor: c.ink }]}>
-          <AppText style={styles.rewardPillCountText}>{count}</AppText>
-        </View>
-        <Ionicons name={isRTL() ? 'chevron-back' : 'chevron-forward'} size={16} color={c.ink} />
-      </View>
+      {compact ? (
+        <>
+          <View style={styles.rewardPillLine}>
+            <Ionicons name={c.icon} size={14} color={c.main} />
+            <AppText variant="caption" style={{ flex: 1, color: c.ink, fontWeight: '700' }} numberOfLines={1}>
+              {label}
+            </AppText>
+          </View>
+          <View style={styles.rewardPillLine}>
+            <View style={{ flex: 1 }}>{totalText}</View>
+            {/* Three in a row leaves no room for both; the bubble already reads as tappable. */}
+            {bubble ?? chevron}
+          </View>
+        </>
+      ) : (
+        <>
+          <View style={styles.rewardPillIcon}>
+            <Ionicons name={c.icon} size={18} color={c.main} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <AppText variant="caption" style={{ color: c.ink, fontWeight: '700' }} numberOfLines={1}>
+              {label}
+            </AppText>
+            {totalText}
+          </View>
+          <View style={styles.rewardPillEnd}>
+            {bubble}
+            {chevron}
+          </View>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -661,15 +685,17 @@ function dayLabel(date: string) {
   }
 }
 
-/** Bottom sheet with every bonus (or penalty), newest day first. */
+/** Bottom sheet with every bonus or penalty (newest day first), or every wheel prize (waiting ones first). */
 function RewardSheet({
   tone,
   items,
+  wins,
   total,
   onClose,
 }: {
   tone: RewardTone | null;
   items: RewardItem[];
+  wins: SpinWin[];
   total: string;
   onClose: () => void;
 }) {
@@ -679,6 +705,15 @@ function RewardSheet({
   const shown = lastTone.current;
   const c = REWARD_TONES[shown];
   const days = [...new Set(items.map((i) => i.date))].sort().reverse();
+  const title =
+    shown === 'prize'
+      ? t('wheel.my_prizes')
+      : shown === 'success'
+        ? t('kidScreen.bonuses')
+        : t('kidScreen.penalties_short');
+  const prizeGroups = (['waiting', 'given'] as const)
+    .map((status) => ({ status, list: wins.filter((w) => w.status === status) }))
+    .filter((g) => g.list.length > 0);
   return (
     <Modal visible={tone !== null} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.sheetBackdrop}>
@@ -690,36 +725,68 @@ function RewardSheet({
               <Ionicons name={c.icon} size={22} color={c.main} />
             </View>
             <AppText variant="title" style={{ flex: 1 }} numberOfLines={1}>
-              {shown === 'success' ? t('kidScreen.bonuses') : t('kidScreen.penalties_short')}
+              {title}
             </AppText>
             <View style={[styles.sheetTotal, { backgroundColor: c.soft }]}>
-              <AppText style={{ color: c.ink, fontWeight: '800' }}>{total} ⭐</AppText>
+              <AppText style={{ color: c.ink, fontWeight: '800' }}>{total}</AppText>
             </View>
             <Pressable onPress={onClose} hitSlop={10} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel={t('kidScreen.close')}>
               <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={styles.sheetList} showsVerticalScrollIndicator={false}>
-            {days.map((day) => (
-              <View key={day} style={{ gap: spacing.sm }}>
-                <AppText variant="caption" color="textMuted" style={{ fontWeight: '800' }}>
-                  {dayLabel(day)}
-                </AppText>
-                {items
-                  .filter((i) => i.date === day)
-                  .map((i) => (
-                    <View key={i.id} style={[styles.sheetRow, { backgroundColor: c.soft }]}>
-                      <AppText variant="bodyStrong" style={{ flex: 1 }}>
-                        {i.reason || t(shown === 'success' ? 'kidScreen.bonus' : 'kidScreen.penalty')}
-                      </AppText>
-                      <AppText style={{ color: c.ink, fontWeight: '800' }}>
-                        {shown === 'success' ? '+' : '-'}
-                        {i.stars ?? 0} ⭐
-                      </AppText>
-                    </View>
-                  ))}
-              </View>
-            ))}
+            {shown === 'prize'
+              ? prizeGroups.map((g) => (
+                  <View key={g.status} style={{ gap: spacing.sm }}>
+                    <AppText variant="caption" color="textMuted" style={{ fontWeight: '800' }}>
+                      {g.status === 'waiting' ? t('wheel.waiting') : t('wheel.received')}
+                    </AppText>
+                    {g.list.map((w) => (
+                      <View
+                        key={w.id}
+                        style={[
+                          styles.sheetRow,
+                          { backgroundColor: g.status === 'waiting' ? palette.accentSoft : c.soft },
+                        ]}
+                      >
+                        <View style={styles.prizeCircle}>
+                          <AppText style={styles.prizeEmoji}>{w.emoji}</AppText>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <AppText variant="bodyStrong">{prizeLabel(w)}</AppText>
+                          <AppText variant="caption" color="textMuted">
+                            {dayLabel(w.date)}
+                          </AppText>
+                        </View>
+                        <Ionicons
+                          name={g.status === 'waiting' ? 'time' : 'checkmark-circle'}
+                          size={22}
+                          color={g.status === 'waiting' ? palette.accent : palette.success}
+                        />
+                      </View>
+                    ))}
+                  </View>
+                ))
+              : days.map((day) => (
+                  <View key={day} style={{ gap: spacing.sm }}>
+                    <AppText variant="caption" color="textMuted" style={{ fontWeight: '800' }}>
+                      {dayLabel(day)}
+                    </AppText>
+                    {items
+                      .filter((i) => i.date === day)
+                      .map((i) => (
+                        <View key={i.id} style={[styles.sheetRow, { backgroundColor: c.soft }]}>
+                          <AppText variant="bodyStrong" style={{ flex: 1 }}>
+                            {i.reason || t(shown === 'success' ? 'kidScreen.bonus' : 'kidScreen.penalty')}
+                          </AppText>
+                          <AppText style={{ color: c.ink, fontWeight: '800' }}>
+                            {shown === 'success' ? '+' : '-'}
+                            {i.stars ?? 0} ⭐
+                          </AppText>
+                        </View>
+                      ))}
+                  </View>
+                ))}
           </ScrollView>
         </View>
       </View>
@@ -830,7 +897,6 @@ const styles = StyleSheet.create({
   spinCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   centered: { alignSelf: 'center' },
   spinEmoji: { fontSize: 34, lineHeight: 42 },
-  waitingCard: { borderWidth: 2, borderColor: palette.star },
   prizeCircle: {
     width: 48,
     height: 48,
@@ -860,6 +926,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rewardPillTotal: { fontSize: 18, fontWeight: '800' },
+  rewardPillCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingHorizontal: spacing.sm },
+  rewardPillLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   rewardPillEnd: { alignItems: 'center', gap: 4 },
   rewardPillCount: { minWidth: 26, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 13, alignItems: 'center' },
   rewardPillCountText: { color: '#fff', fontSize: 13, fontWeight: '800' },
