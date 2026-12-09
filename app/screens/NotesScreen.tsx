@@ -1,3 +1,4 @@
+import { localDayKey } from '@/lib/dates';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -13,7 +14,7 @@ const REPEATS: Note['repeat'][] = ['once', 'daily', 'days'];
 const MAX_LENGTH = 200;
 const WEEK = [0, 1, 2, 3, 4, 5, 6];
 
-const todayKey = () => new Date().toISOString().slice(0, 10);
+const todayKey = () => localDayKey();
 function addDays(day: string, n: number) {
   const d = new Date(day + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
@@ -160,7 +161,7 @@ export default function NotesScreen() {
 
   /** Last 7 days for a repeating note: answered, missed, waiting (today) or not a day for it. */
   function weekDots(note: Note, kid: Kid) {
-    const end = note.stoppedAt ? new Date(note.stoppedAt).toISOString().slice(0, 10) : today;
+    const end = note.stoppedAt ? localDayKey(note.stoppedAt) : today;
     return WEEK.map((i) => {
       const day = addDays(today, i - 6);
       if (day > end || !noteIsDue(note, kid.id, day)) return 'off';

@@ -1,7 +1,8 @@
+import { localDayKey, localMonthKey } from "@/lib/dates";
 import { auth, db } from "@/lib/firebase/config";
 import { t } from "@/lib/i18n";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
+import { arrayUnion, doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
 import { deviceCountry } from "@/lib/deviceCountry";
 import {
   createContext,
@@ -310,6 +311,11 @@ function toLists(data: any): Lists {
   };
 }
 
+/** Add `item` unless an item with its id is already there (changes can be applied more than once). */
+function appendOnce<T extends { id: string }>(list: T[], item: T): T[] {
+  return list.some((x) => x.id === item.id) ? list : [...list, item];
+}
+
 function applyChanges(base: Lists, changes: Changes): Lists {
   const next = { ...base } as any;
   for (const key of Object.keys(changes) as ListName[]) {
@@ -374,10 +380,25 @@ export function KidProvider({ children }: { children: ReactNode }) {
   const { kids, tasks, completions, competitions, wheels, spins, spinCredits, notes, noteReplies } = lists;
 
   const countrySavedFor = useRef<string | null>(null);
+  // Last copy received from the server, and changes made here that it may not include yet.
+  const serverLists = useRef<Lists>(EMPTY);
+  const pending = useRef<Changes[]>([]);
+  // Saves run one at a time, in order: two at once could each work from a server copy
+  // without the other (e.g. using a spin before the save that earned it has landed).
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // Days a kid marked a task (for the admin site's "last used"); kept apart from completions,
+  // which are cleared when a challenge ends.
+  const activeDays = useRef<string[]>([]);
 
   const replaceLists = (next: Lists) => {
     latest.current = next;
     setLists(next);
+  };
+
+  /** Show the server copy with this device's unsaved changes on top, so they don't flicker away. */
+  const showServer = (server: Lists) => {
+    serverLists.current = server;
+    replaceLists(pending.current.reduce(applyChanges, server));
   };
 
   // Live sync: every device signed in to the same parent account sees changes within a second.
@@ -387,14 +408,16 @@ export function KidProvider({ children }: { children: ReactNode }) {
       setUser(currentUser);
       unsubscribeDoc?.();
       unsubscribeDoc = null;
+      pending.current = [];
       if (!currentUser) {
-        replaceLists(EMPTY);
+        showServer(EMPTY);
         return;
       }
       unsubscribeDoc = onSnapshot(
         doc(db, "parents", currentUser.uid),
         (snap) => {
-          replaceLists(toLists(snap.exists() ? snap.data() : {}));
+          showServer(toLists(snap.exists() ? snap.data() : {}));
+          activeDays.current = (snap.exists() && snap.data().activeDays) || [];
           // Save the phone's country once per account (for downloads per country). Accounts made
           // before this existed, or through WhatsApp sign-up, get it the first time they open.
           if (snap.exists() && !snap.data().country && countrySavedFor.current !== currentUser.uid) {
@@ -427,27 +450,37 @@ export function KidProvider({ children }: { children: ReactNode }) {
     replaceLists(applyChanges(latest.current, changes));
     const uid = getActiveUserId();
     if (!uid) return Promise.resolve();
+    pending.current = [...pending.current, changes];
     const ref = doc(db, "parents", uid);
     const keys = Object.keys(changes) as ListName[];
-    return runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const server = applyChanges(toLists(snap.exists() ? snap.data() : {}), changes);
-      tx.set(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, server[k]]))), { merge: true });
-    }).catch((error) => {
-      console.warn("Transaction failed, saving local copy instead:", error);
-      const local = latest.current;
-      return setDoc(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, local[k]]))), {
-        merge: true,
-      }).catch((err) => console.error("Error saving data:", err));
-    });
+    const save = saveQueue.current
+      .then(() =>
+        runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          const server = applyChanges(toLists(snap.exists() ? snap.data() : {}), changes);
+          tx.set(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, server[k]]))), { merge: true });
+        }),
+      )
+      .catch((error) => {
+        console.warn("Transaction failed, saving local copy instead:", error);
+        const local = latest.current;
+        return setDoc(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, local[k]]))), {
+          merge: true,
+        }).catch((err) => console.error("Error saving data:", err));
+      })
+      .finally(() => {
+        pending.current = pending.current.filter((c) => c !== changes);
+      });
+    saveQueue.current = save;
+    return save;
   }
 
   const newId = () => Date.now().toString() + "-" + Math.random().toString(36).slice(2, 8);
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => localDayKey();
 
   function addKid(k: Omit<Kid, "id">) {
     const newKid = { id: Date.now().toString(), ...k };
-    mutate({ kids: (s) => [...s, newKid] });
+    mutate({ kids: (s) => appendOnce(s, newKid) });
   }
 
   function updateKid(updatedKid: Kid) {
@@ -485,7 +518,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
       subtasks,
       ...(t.spin && { spin: t.spin }),
     };
-    mutate({ tasks: (s) => [...s, newTask] });
+    mutate({ tasks: (s) => appendOnce(s, newTask) });
   }
 
   function updateTask(updatedTask: Task) {
@@ -574,7 +607,18 @@ export function KidProvider({ children }: { children: ReactNode }) {
         ],
       }),
     });
+    markActiveDay(day);
     return { added: true, spinEarned: earned.length > 0 };
+  }
+
+  /** Record that a kid marked a task today (once per day). */
+  function markActiveDay(day: string) {
+    const uid = getActiveUserId();
+    if (!uid || activeDays.current.includes(day)) return;
+    activeDays.current = [...activeDays.current, day];
+    setDoc(doc(db, "parents", uid), { activeDays: arrayUnion(day) }, { merge: true }).catch((err) =>
+      console.warn("Could not save active day:", err),
+    );
   }
 
   function removeCompletion(kidId: string, taskId: string, subtaskId: string) {
@@ -609,7 +653,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
     const id = newId();
     const subtaskId = "bonus-" + id;
     const bonus: Completion = { id, kidId, taskId: "__bonus__", subtaskId, date: today(), stars, reason, isBonus: true };
-    mutate({ completions: (s) => [...s, bonus] });
+    mutate({ completions: (s) => appendOnce(s, bonus) });
     return { id: subtaskId };
   }
 
@@ -696,7 +740,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
     const penalty: Completion = {
       id, kidId, taskId: taskId || "__penalty__", subtaskId, date: today(), stars, reason, isPenalty: true,
     };
-    mutate({ completions: (s) => [...s, penalty] });
+    mutate({ completions: (s) => appendOnce(s, penalty) });
     return { id: subtaskId };
   }
 
@@ -741,7 +785,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
   }
 
   function resetCompetition() {
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDayKey();
     const start =
       getChallengeStart() ??
       [...completions].map((c) => c.date).sort()[0] ??
@@ -765,7 +809,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
 
     const competition: Competition = {
       id: Date.now().toString(),
-      month: new Date().toISOString().slice(0, 7),
+      month: localMonthKey(),
       startDate: start,
       endDate: today,
       rankings: rankedKids,
@@ -776,7 +820,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
     };
 
     mutate({
-      competitions: (s) => [...s, competition],
+      competitions: (s) => appendOnce(s, competition),
       completions: () => [],
       // Prizes the kid already got (stars, or ones a parent marked as given) start fresh too.
       // Prizes still waiting for a parent stay, so the kid doesn't lose them.
@@ -786,7 +830,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
 
   function addNote(input: Pick<Note, "text" | "kidIds" | "repeat" | "days" | "answer">) {
     const note: Note = { ...input, id: newId(), startDate: today(), createdAt: Date.now() };
-    mutate({ notes: (s) => [...s, note] });
+    mutate({ notes: (s) => appendOnce(s, note) });
   }
 
   function stopNote(noteId: string) {

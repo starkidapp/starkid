@@ -1,3 +1,4 @@
+import { localDayKey } from '@/lib/dates';
 import { currentLocale, t } from "@/lib/i18n";
 import { colors, palette, radii, shadows, spacing } from "@/constants/theme";
 import { useLocalSearchParams } from "expo-router";
@@ -63,8 +64,8 @@ export default function KidDetailsScreen() {
       list.push(c);
       map.set(c.date, list);
     });
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const today = localDayKey();
+    const yesterday = localDayKey(new Date().setDate(new Date().getDate() - 1));
     return Array.from(map.entries()).map(([date, items]) => {
       let label: string;
       if (date === today) label = t('kidDetails.today');

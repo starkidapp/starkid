@@ -1,3 +1,4 @@
+import { localDayKey } from "@/lib/dates";
 import { auth, db } from "@/lib/firebase/config";
 import { usePreventRemove } from "@react-navigation/native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -703,7 +704,7 @@ export default function ParentDashboard() {
           <>
             <Text style={[styles.section, { marginTop: 12 }]}>{t("dash.todays_completions")}</Text>
             {(() => {
-              const today = new Date().toISOString().slice(0, 10);
+              const today = localDayKey();
               const todayComps = completions.filter((c) => c.date === today);
               if (todayComps.length === 0) {
                 return (

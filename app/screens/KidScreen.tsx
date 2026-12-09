@@ -1,3 +1,4 @@
+import { localDayKey } from '@/lib/dates';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
@@ -136,7 +137,7 @@ export default function KidScreen() {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         const task = tasks.find((tk) => tk.id === taskId);
         const total = task?.subtasks.length || 0;
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localDayKey();
         const existing = completions.filter(
           (c) => c.kidId === selectedKid.id && c.taskId === taskId && c.date === today,
         ).length;
@@ -311,6 +312,10 @@ export default function KidScreen() {
             const taskStars = item.subtasks.reduce((a, b) => a + b.stars, 0);
             const expanded = expandedTaskId === item.id;
             const allDone = total > 0 && doneCount === total;
+            // Only penalties the parent attached to this task; the overall total lives in the summary pill.
+            const taskPenaltyTotal = penalties
+              .filter((p) => p.taskId === item.id)
+              .reduce((s, p) => s + (p.stars || 0), 0);
 
             return (
               <Card style={{ ...styles.taskCard, borderLeftColor: tint.main }} padding="none">
@@ -391,9 +396,9 @@ export default function KidScreen() {
                         );
                       })}
                     </View>
-                    {penaltyTotal > 0 ? (
+                    {taskPenaltyTotal > 0 ? (
                       <Badge tone="danger" size="sm" style={{ marginTop: spacing.sm }}>
-                        {t('kidScreen.penalties_total', { stars: penaltyTotal })}
+                        {t('kidScreen.penalties_total', { stars: taskPenaltyTotal })}
                       </Badge>
                     ) : null}
                   </View>
