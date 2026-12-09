@@ -6,6 +6,7 @@ import { WHATSAPP_LOGIN_ENABLED } from "@/lib/whatsappAuth";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
+import { deviceCountry } from "@/lib/deviceCountry";
 import { useState } from "react";
 import { Alert } from "react-native";
 import AuthScreen from "../components/AuthScreen";
@@ -83,6 +84,7 @@ export default function RegisterScreen() {
         email: trimmedEmail,
         emailVerified: false,
         createdAt: new Date(),
+        country: deviceCountry(),
       });
 
       await signOut(auth);

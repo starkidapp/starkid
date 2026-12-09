@@ -618,7 +618,7 @@
   },
   "privacy": {
     "s1": "1. Information We Collect",
-    "s1_body": "We collect information you provide directly to us, such as:\n• Account information (email, password, name)\n• Child information (name, age, PIN)\n• Task and reward data\n• Usage analytics",
+    "s1_body": "We collect information you provide directly to us, such as:\n• Account information (email, password, name)\n• Child information (name, age, PIN)\n• Task and reward data\n• Usage analytics\n• Country or region (from your device settings)",
     "s2": "2. How We Use Your Information",
     "s2_body": "We use your information to:\n• Provide and improve our services\n• Enable parent-child communication\n• Send important notifications\n• Maintain security\n• Comply with legal obligations",
     "s3": "3. Data Security",

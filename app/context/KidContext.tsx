@@ -2,6 +2,7 @@ import { auth, db } from "@/lib/firebase/config";
 import { t } from "@/lib/i18n";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
+import { deviceCountry } from "@/lib/deviceCountry";
 import {
   createContext,
   ReactNode,
@@ -372,6 +373,8 @@ export function KidProvider({ children }: { children: ReactNode }) {
   const latest = useRef<Lists>(EMPTY);
   const { kids, tasks, completions, competitions, wheels, spins, spinCredits, notes, noteReplies } = lists;
 
+  const countrySavedFor = useRef<string | null>(null);
+
   const replaceLists = (next: Lists) => {
     latest.current = next;
     setLists(next);
@@ -390,7 +393,20 @@ export function KidProvider({ children }: { children: ReactNode }) {
       }
       unsubscribeDoc = onSnapshot(
         doc(db, "parents", currentUser.uid),
-        (snap) => replaceLists(toLists(snap.exists() ? snap.data() : {})),
+        (snap) => {
+          replaceLists(toLists(snap.exists() ? snap.data() : {}));
+          // Save the phone's country once per account (for downloads per country). Accounts made
+          // before this existed, or through WhatsApp sign-up, get it the first time they open.
+          if (snap.exists() && !snap.data().country && countrySavedFor.current !== currentUser.uid) {
+            const country = deviceCountry();
+            if (country) {
+              countrySavedFor.current = currentUser.uid;
+              setDoc(snap.ref, { country }, { merge: true }).catch(() => {
+                countrySavedFor.current = null;
+              });
+            }
+          }
+        },
         (error) => console.error("Error syncing data:", error),
       );
     });

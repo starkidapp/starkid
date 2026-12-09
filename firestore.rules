@@ -5,6 +5,7 @@ rules_version = '2';
 // - phoneNumber / phoneVerified are set only by the Cloud Functions (Admin SDK skips these rules),
 //   so the app can't claim a WhatsApp number it hasn't verified.
 // - emailVerified can only be set to true when the sign-in token says the email really is verified.
+// - Accounts listed in admins/{uid} can also read (never write) family documents, for the admin website.
 // - OTP codes and rate-limit counters are server-only.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -30,8 +31,16 @@ service cloud.firestore {
         || request.auth.token.email_verified == true;
     }
 
+    // Admins of the StarBo admin website. The list (admins/{uid}) can only be edited in the
+    // Firebase console; nothing in the app or the website can add to it.
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
     match /parents/{uid} {
       allow read, delete: if isOwner(uid);
+      // Read-only, for the admin website's totals.
+      allow read: if isAdmin();
       allow create, update: if isOwner(uid)
         && !changedKeys().hasAny(['phoneNumber', 'phoneVerified'])
         && emailFlagAllowed();
