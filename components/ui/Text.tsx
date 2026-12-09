@@ -3,7 +3,7 @@ import { fontFamilyForWeight } from '@/constants/theme';
 
 /**
  * Drop-in replacement for React Native's `<Text>` that renders in the correct
- * Nunito face for whatever `fontWeight` its style resolves to. Use this in
+ * Montserrat face for whatever `fontWeight` its style resolves to. Use this in
  * screens that still lean on ad-hoc `StyleSheet` text styles; prefer `AppText`
  * (variant-based) for new code.
  */
