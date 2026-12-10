@@ -311,6 +311,24 @@ function toLists(data: any): Lists {
   };
 }
 
+/** Firestore errors a retry won't fix. */
+const NOT_RETRYABLE = new Set(["permission-denied", "invalid-argument", "unauthenticated", "not-found"]);
+/** Wait between save retries: quick at first, then every 30 s until the connection is back. */
+const RETRY_DELAYS_MS = [1000, 3000, 10000, 30000];
+
+/** How long a saved change is kept on screen while waiting for the server copy to show it. */
+const SAVED_GRACE_MS = 10000;
+
+/** A change made on this device, and when its save landed (unset while still saving). */
+type PendingChange = { changes: Changes; savedAt?: number };
+
+/** True when `changes` would change nothing in `base`, i.e. `base` already includes them. */
+function alreadyIn(base: Lists, changes: Changes): boolean {
+  return (Object.keys(changes) as ListName[]).every(
+    (k) => JSON.stringify((changes[k] as (current: any) => any)(base[k])) === JSON.stringify(base[k]),
+  );
+}
+
 /** Add `item` unless an item with its id is already there (changes can be applied more than once). */
 function appendOnce<T extends { id: string }>(list: T[], item: T): T[] {
   return list.some((x) => x.id === item.id) ? list : [...list, item];
@@ -382,7 +400,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
   const countrySavedFor = useRef<string | null>(null);
   // Last copy received from the server, and changes made here that it may not include yet.
   const serverLists = useRef<Lists>(EMPTY);
-  const pending = useRef<Changes[]>([]);
+  const pending = useRef<PendingChange[]>([]);
   // Saves run one at a time, in order: two at once could each work from a server copy
   // without the other (e.g. using a spin before the save that earned it has landed).
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -398,7 +416,14 @@ export function KidProvider({ children }: { children: ReactNode }) {
   /** Show the server copy with this device's unsaved changes on top, so they don't flicker away. */
   const showServer = (server: Lists) => {
     serverLists.current = server;
-    replaceLists(pending.current.reduce(applyChanges, server));
+    // A saved change stays on screen until a server copy includes it: a copy sent just before
+    // the save landed can arrive after it, and would briefly undo it (a done task turning back
+    // to "not done"). The grace period keeps a later edit from another device from being hidden.
+    const now = Date.now();
+    pending.current = pending.current.filter(
+      (p) => !p.savedAt || (now - p.savedAt < SAVED_GRACE_MS && !alreadyIn(server, p.changes)),
+    );
+    replaceLists(pending.current.reduce((acc, p) => applyChanges(acc, p.changes), server));
   };
 
   // Live sync: every device signed in to the same parent account sees changes within a second.
@@ -444,32 +469,48 @@ export function KidProvider({ children }: { children: ReactNode }) {
   /**
    * Apply `changes` locally right away, then save them. Online, the same changes are re-applied
    * inside a transaction to the latest server copy, so another device's edits are never
-   * overwritten. Offline (transactions need a connection), fall back to saving this device's copy.
+   * overwritten. If that fails (offline, weak signal), the same changes are retried until they
+   * land; this device's whole list is never written over the server's, because it may be missing
+   * what other devices saved meanwhile (a kid's done tasks would turn back to "not done").
    */
   function mutate(changes: Changes) {
     replaceLists(applyChanges(latest.current, changes));
     const uid = getActiveUserId();
     if (!uid) return Promise.resolve();
-    pending.current = [...pending.current, changes];
+    const entry: PendingChange = { changes };
+    pending.current = [...pending.current, entry];
     const ref = doc(db, "parents", uid);
     const keys = Object.keys(changes) as ListName[];
     const save = saveQueue.current
-      .then(() =>
-        runTransaction(db, async (tx) => {
-          const snap = await tx.get(ref);
-          const server = applyChanges(toLists(snap.exists() ? snap.data() : {}), changes);
-          tx.set(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, server[k]]))), { merge: true });
-        }),
-      )
-      .catch((error) => {
-        console.warn("Transaction failed, saving local copy instead:", error);
-        const local = latest.current;
-        return setDoc(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, local[k]]))), {
-          merge: true,
-        }).catch((err) => console.error("Error saving data:", err));
+      .then(async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await runTransaction(db, async (tx) => {
+              const snap = await tx.get(ref);
+              const server = applyChanges(toLists(snap.exists() ? snap.data() : {}), changes);
+              tx.set(ref, cleanForFirestore(Object.fromEntries(keys.map((k) => [k, server[k]]))), { merge: true });
+            });
+            entry.savedAt = Date.now();
+            return;
+          } catch (error: any) {
+            // Retrying can't fix these, and a different account is signed in now.
+            if (NOT_RETRYABLE.has(error?.code) || getActiveUserId() !== uid) {
+              console.error("Error saving data:", error);
+              // It will never be saved: stop showing it.
+              pending.current = pending.current.filter((p) => p !== entry);
+              showServer(serverLists.current);
+              return;
+            }
+            console.warn("Save failed, retrying:", error?.code || error);
+            await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]));
+          }
+        }
       })
       .finally(() => {
-        pending.current = pending.current.filter((c) => c !== changes);
+        // Usually the server copy with this change arrived already; if so, stop keeping it now.
+        if (alreadyIn(serverLists.current, changes)) {
+          pending.current = pending.current.filter((p) => p !== entry);
+        }
       });
     saveQueue.current = save;
     return save;
