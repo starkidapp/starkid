@@ -115,20 +115,20 @@ export const radii = {
 } as const;
 
 /* -------------------------------------------------------------------------- */
-/*  Typography — Montserrat, loaded via @expo-google-fonts/montserrat                   */
+/*  Typography — Nunito, loaded via @expo-google-fonts/nunito                   */
 /* -------------------------------------------------------------------------- */
 
 /**
  * React Native does not synthesise weights for bundled fonts, so each weight
- * is its own family. Map a CSS-style `fontWeight` to the right Montserrat face.
+ * is its own family. Map a CSS-style `fontWeight` to the right Nunito face.
  */
-export const montserrat = {
-  '300': 'Montserrat_300Light',
-  '400': 'Montserrat_400Regular',
-  '500': 'Montserrat_500Medium',
-  '600': 'Montserrat_600SemiBold',
-  '700': 'Montserrat_700Bold',
-  '800': 'Montserrat_800ExtraBold',
+export const nunito = {
+  '300': 'Nunito_300Light',
+  '400': 'Nunito_400Regular',
+  '500': 'Nunito_500Medium',
+  '600': 'Nunito_600SemiBold',
+  '700': 'Nunito_700Bold',
+  '800': 'Nunito_800ExtraBold',
 } as const;
 
 export function fontFamilyForWeight(
@@ -138,24 +138,24 @@ export function fontFamilyForWeight(
     case '100':
     case '200':
     case '300':
-      return montserrat['300'];
+      return nunito['300'];
     case '500':
-      return montserrat['500'];
+      return nunito['500'];
     case '600':
-      return montserrat['600'];
+      return nunito['600'];
     case '700':
     case 'bold':
-      return montserrat['700'];
+      return nunito['700'];
     case '800':
     case '900':
-      return montserrat['800'];
+      return nunito['800'];
     default:
-      return montserrat['400'];
+      return nunito['400'];
   }
 }
 
 /** Default body face — used for the global `<Text>` fallback. */
-export const fontFamily = montserrat['400'];
+export const fontFamily = nunito['400'];
 
 type TypeToken = Pick<
   TextStyle,

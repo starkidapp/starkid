@@ -1,12 +1,12 @@
 import {
-  Montserrat_300Light,
-  Montserrat_400Regular,
-  Montserrat_500Medium,
-  Montserrat_600SemiBold,
-  Montserrat_700Bold,
-  Montserrat_800ExtraBold,
+  Nunito_300Light,
+  Nunito_400Regular,
+  Nunito_500Medium,
+  Nunito_600SemiBold,
+  Nunito_700Bold,
+  Nunito_800ExtraBold,
   useFonts,
-} from "@expo-google-fonts/montserrat";
+} from "@expo-google-fonts/nunito";
 import * as Application from "expo-application";
 import { Stack } from "expo-router";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
@@ -149,12 +149,12 @@ export default function RootLayout() {
   }, []);
 
   const [fontsLoaded] = useFonts({
-    Montserrat_300Light,
-    Montserrat_400Regular,
-    Montserrat_500Medium,
-    Montserrat_600SemiBold,
-    Montserrat_700Bold,
-    Montserrat_800ExtraBold,
+    Nunito_300Light,
+    Nunito_400Regular,
+    Nunito_500Medium,
+    Nunito_600SemiBold,
+    Nunito_700Bold,
+    Nunito_800ExtraBold,
   });
 
   const [storeLinks, setStoreLinks] = useState({

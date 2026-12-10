@@ -18,7 +18,7 @@ function resolveColor(token: ColorToken): string {
 
 /**
  * The single text primitive. Replaces bare `<Text>` and standardises the
- * type scale. Defaults to `body` / `text`. Picks the correct Montserrat face for
+ * type scale. Defaults to `body` / `text`. Picks the correct Nunito face for
  * the resolved weight.
  */
 export function AppText({
