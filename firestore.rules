@@ -47,9 +47,17 @@ service cloud.firestore {
     }
 
     // Read before sign-in to check for forced updates.
+    // Admins change the forced-update settings from the admin site.
     match /appConfig/{docId} {
       allow read: if true;
-      allow write: if false;
+      allow write: if docId == 'version' && isAdmin()
+        && request.resource.data.keys().hasOnly(
+          ['mandatoryUpdate', 'minimumVersion', 'appStoreUrl', 'playStoreUrl', 'updatedAt', 'updatedBy'])
+        && request.resource.data.mandatoryUpdate is bool
+        && request.resource.data.minimumVersion is string
+        && request.resource.data.minimumVersion.matches('^[0-9]+[.][0-9]+[.][0-9]+$')
+        && request.resource.data.appStoreUrl is string
+        && request.resource.data.playStoreUrl is string;
     }
 
     // otpCodes, otpRateLimits and anything else: no app access.
