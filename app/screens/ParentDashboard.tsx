@@ -24,10 +24,23 @@ import { colors, palette, radii, shadows, spacing } from "@/constants/theme";
 import AvatarPicker from "../components/AvatarPicker";
 import ScreenHeader from "../components/ScreenHeader";
 import SpinRuleField from "../components/SpinRuleField";
-import { useKids, type TaskSpin } from "../context/KidContext";
+import KidPickerField from "../components/KidPickerField";
+import { taskIsForKid, useKids, type TaskSpin } from "../context/KidContext";
 import { useToast } from "../context/ToastContext";
 import { capitalizeWords, joinNames } from "../utils/textUtils";
 import { t } from "@/lib/i18n";
+
+/**
+ * The spin reward to save on a task for these kids (null = all kids): its kid list is kept to
+ * the task's kids, dropped when it covers them all, and the reward is off when none are left.
+ */
+function spinForKids(spin: TaskSpin | null, taskKids: string[] | null): TaskSpin | null {
+  if (!spin?.kidIds || !taskKids) return spin;
+  const kidIds = spin.kidIds.filter((id) => taskKids.includes(id));
+  if (kidIds.length === 0) return null;
+  if (taskKids.every((id) => kidIds.includes(id))) return { days: spin.days };
+  return { days: spin.days, kidIds };
+}
 
 export default function ParentDashboard() {
   const {
@@ -107,6 +120,12 @@ export default function ParentDashboard() {
   // Spin-wheel reward for the task being added / edited (days in a row, which kids), or null when off.
   const [spinRule, setSpinRule] = useState<TaskSpin | null>(null);
   const [editSpinRule, setEditSpinRule] = useState<TaskSpin | null>(null);
+  // Kids the task being added / edited is for (null = all kids).
+  const [taskKids, setTaskKids] = useState<string[] | null>(null);
+  const [editTaskKids, setEditTaskKids] = useState<string[] | null>(null);
+  // Task list filter on the dashboard (null = every task).
+  const [taskFilterKidId, setTaskFilterKidId] = useState<string | null>(null);
+  const kidsFor = (ids: string[] | null) => (ids ? kids.filter((k) => ids.includes(k.id)) : kids);
 
   // Edit kid (name + avatar) states
   const [editKidId, setEditKidId] = useState<string | null>(null);
@@ -182,14 +201,17 @@ export default function ParentDashboard() {
       ? (taskTitle.trim() || cleaned[0].title)
       : taskTitle.trim();
 
+    const spin = spinForKids(spinRule, taskKids);
     addTask({
       title: finalTitle,
       subtasks: cleaned,
-      ...(spinRule && { spin: spinRule }),
+      ...(spin && { spin }),
+      ...(taskKids && { kidIds: taskKids }),
     });
     setTaskTitle("");
     setSubtasks([{ title: "", stars: "1" }]);
     setSpinRule(null);
+    setTaskKids(null);
     setTaskModalVisible(false);
   }
 
@@ -197,6 +219,7 @@ export default function ParentDashboard() {
     setEditingTaskId(task.id);
     setEditTaskTitle(task.title);
     setEditSpinRule(task.spin ?? null);
+    setEditTaskKids(task.kidIds ?? null);
     setEditSubtasks(
       task.subtasks.map((st: any) => ({
         title: st.title,
@@ -221,11 +244,13 @@ export default function ParentDashboard() {
       stars: Number(s.stars) || 1,
     }));
 
+    const spin = spinForKids(editSpinRule, editTaskKids);
     updateTask({
       id: editingTaskId,
       title: editTaskTitle.trim(),
       subtasks,
-      ...(editSpinRule && { spin: editSpinRule }),
+      ...(spin && { spin }),
+      ...(editTaskKids && { kidIds: editTaskKids }),
     });
     setEditTaskModalVisible(false);
     setEditingTaskId(null);
@@ -635,8 +660,32 @@ export default function ParentDashboard() {
         {tasks.length > 0 && (
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>{t("dash.tasks")}</Text>
+            {kids.length > 1 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                {[null, ...kids.map((k) => k.id)].map((id) => {
+                  const kid = id ? kids.find((k) => k.id === id) : null;
+                  const sel = taskFilterKidId === id;
+                  return (
+                    <TouchableOpacity
+                      key={id ?? "all"}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: sel }}
+                      onPress={() => setTaskFilterKidId(id)}
+                      style={[styles.filterChip, sel && styles.filterChipOn]}
+                    >
+                      <Text style={[styles.filterChipText, sel && { color: "#fff" }]}>
+                        {kid ? `${kid.avatar ?? ""} ${kid.name}`.trim() : t("dash.all_kids")}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+            {taskFilterKidId && !tasks.some((tk) => taskIsForKid(tk, taskFilterKidId)) && (
+              <Text style={{ color: "#666", paddingVertical: 8 }}>{t("dash.no_tasks_for_kid")}</Text>
+            )}
             <FlatList
-              data={tasks}
+              data={taskFilterKidId ? tasks.filter((tk) => taskIsForKid(tk, taskFilterKidId)) : tasks}
               keyExtractor={(i) => i.id}
               renderItem={({ item }) => (
                 <View style={styles.taskCard}>
@@ -665,6 +714,15 @@ export default function ParentDashboard() {
                       </TouchableOpacity>
                     </View>
                   </View>
+                  {kids.length > 1 && (
+                    <Text style={{ color: "#023047", fontSize: 12, marginTop: 4, fontWeight: "700" }}>
+                      {item.kidIds
+                        ? t("dash.for_kids", {
+                            names: kids.filter((k) => item.kidIds!.includes(k.id)).map((k) => k.name).join(", "),
+                          })
+                        : t("dash.for_all_kids")}
+                    </Text>
+                  )}
                   <Text style={{ color: "#666", fontSize: 12, marginTop: 4 }}>
                     {t("dash.subtasks_count", { count: item.subtasks.length })}
                     {item.spin
@@ -928,7 +986,8 @@ export default function ParentDashboard() {
                 <Text style={styles.btnText}>{t("dash.add_subtask")}</Text>
               </TouchableOpacity>
               <View style={{ marginTop: 12 }}>
-                <SpinRuleField value={spinRule} onChange={setSpinRule} kids={kids} />
+                <KidPickerField value={taskKids} onChange={setTaskKids} kids={kids} />
+                <SpinRuleField value={spinRule} onChange={setSpinRule} kids={kidsFor(taskKids)} />
               </View>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
                 <TouchableOpacity
@@ -944,6 +1003,7 @@ export default function ParentDashboard() {
                     setTaskTitle("");
                     setSubtasks([{ title: "", stars: "1" }]);
                     setSpinRule(null);
+                    setTaskKids(null);
                   }}
                 >
                   <Text style={[styles.btnText, { color: "#000" }]}>{t("dash.cancel")}</Text>
@@ -1283,7 +1343,8 @@ export default function ParentDashboard() {
                 <Text style={styles.btnText}>{t("dash.add_subtask")}</Text>
               </TouchableOpacity>
               <View style={{ marginTop: 12 }}>
-                <SpinRuleField value={editSpinRule} onChange={setEditSpinRule} kids={kids} />
+                <KidPickerField value={editTaskKids} onChange={setEditTaskKids} kids={kids} />
+                <SpinRuleField value={editSpinRule} onChange={setEditSpinRule} kids={kidsFor(editTaskKids)} />
               </View>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 16 }}>
                 <TouchableOpacity
@@ -1549,6 +1610,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  filterRow: { gap: 8, paddingBottom: 8 },
+  filterChip: {
+    paddingHorizontal: 14,
+    minHeight: 36,
+    justifyContent: "center",
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: palette.primary,
+    backgroundColor: "#fff",
+  },
+  filterChipOn: { backgroundColor: palette.primary },
+  filterChipText: { fontWeight: "700", color: palette.primary },
   subtaskChip: {
     backgroundColor: colors.card,
     paddingVertical: 6,

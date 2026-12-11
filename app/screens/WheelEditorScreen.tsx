@@ -20,6 +20,7 @@ import {
   CHANCE_WEIGHT,
   readyMadeWheel,
   spinDaysFor,
+  taskIsForKid,
   useKids,
   type Prize,
   type PrizeChance,
@@ -202,7 +203,7 @@ export default function WheelEditorScreen() {
               accessibilityLabel={t('wheel.daily_title')}
             />
           </View>
-          {tasks.map((tk) => {
+          {tasks.filter((tk) => taskIsForKid(tk, kid.id)).map((tk) => {
             const days = spinDaysFor(tk, kid.id);
             return (
               <View key={tk.id} style={[styles.prizeRow, styles.divider]}>

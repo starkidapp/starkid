@@ -23,14 +23,33 @@ export type Task = {
   subtasks: Subtask[];
   /** Spin-wheel reward: finishing every step on `days` days in a row earns one spin. */
   spin?: TaskSpin;
+  /** Kids this task is for. Missing = every kid (all tasks made before this existed). */
+  kidIds?: string[];
 };
+
+/** Is this task on this kid's list? */
+export function taskIsForKid(task: Task, kidId: string) {
+  return !task.kidIds || task.kidIds.includes(kidId);
+}
+
+/** The task with a removed kid taken off its kid list and its spin reward. */
+function withoutKid(task: Task, kidId: string): Task {
+  let next = task;
+  if (next.kidIds) next = { ...next, kidIds: next.kidIds.filter((k) => k !== kidId) };
+  if (next.spin?.kidIds) {
+    const spinKids = next.spin.kidIds.filter((k) => k !== kidId);
+    const { spin: _old, ...rest } = next;
+    next = spinKids.length > 0 ? { ...rest, spin: { ...next.spin, kidIds: spinKids } } : rest;
+  }
+  return next;
+}
 
 /** Spin reward on a task. `kidIds` missing = every kid; otherwise only those kids earn spins. */
 export type TaskSpin = { days: number; kidIds?: string[] };
 
 /** Days in a row this kid needs on this task to earn a spin, or null when it gives them none. */
 export function spinDaysFor(task: Task, kidId: string): number | null {
-  if (!task.spin) return null;
+  if (!task.spin || !taskIsForKid(task, kidId)) return null;
   if (task.spin.kidIds && !task.spin.kidIds.includes(kidId)) return null;
   return task.spin.days;
 }
@@ -99,7 +118,7 @@ type KidContextType = {
   updateKid: (kid: Kid) => void;
   removeKid: (id: string) => void;
   getKidById: (id: string) => Kid | undefined;
-  addTask: (task: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin }) => void;
+  addTask: (task: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin; kidIds?: string[] }) => void;
   /** Turn one task's spin reward on or off for one kid (on = 1 day unless the task has a rule). */
   setTaskSpinForKid: (taskId: string, kidId: string, on: boolean) => void;
   updateTask: (task: Task) => void;
@@ -536,6 +555,11 @@ export function KidProvider({ children }: { children: ReactNode }) {
       spins: (s) => s.filter((spin) => spin.kidId !== id),
       spinCredits: (s) => s.filter((credit) => credit.kidId !== id),
       noteReplies: (s) => s.filter((reply) => reply.kidId !== id),
+      // Tasks only for this kid go too; tasks shared with other kids just lose them.
+      tasks: (s) =>
+        s
+          .map((task) => withoutKid(task, id))
+          .filter((task) => !task.kidIds || task.kidIds.length > 0),
       // Notes written only for this kid go too; notes shared with other kids just lose them.
       notes: (s) =>
         s
@@ -548,7 +572,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
     return kids.find((k) => k.id === id);
   }
 
-  function addTask(t: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin }) {
+  function addTask(t: { title: string; subtasks: NewSubtask[]; spin?: TaskSpin; kidIds?: string[] }) {
     const subtasks = t.subtasks.map((st) => ({
       ...st,
       id: Date.now().toString() + "-" + Math.random().toString(36).slice(2, 7),
@@ -558,6 +582,7 @@ export function KidProvider({ children }: { children: ReactNode }) {
       title: t.title,
       subtasks,
       ...(t.spin && { spin: t.spin }),
+      ...(t.kidIds && { kidIds: t.kidIds }),
     };
     mutate({ tasks: (s) => appendOnce(s, newTask) });
   }
@@ -567,11 +592,13 @@ export function KidProvider({ children }: { children: ReactNode }) {
   }
 
   function setTaskSpinForKid(taskId: string, kidId: string, on: boolean) {
-    const allKidIds = latest.current.kids.map((k) => k.id);
     mutate({
       tasks: (s) =>
         s.map((task) => {
           if (task.id !== taskId) return task;
+          if (on && !taskIsForKid(task, kidId)) return task;
+          // "Every kid" for a spin means every kid the task is for.
+          const allKidIds = latest.current.kids.map((k) => k.id).filter((k) => taskIsForKid(task, k));
           const current = task.spin?.kidIds ?? (task.spin ? allKidIds : []);
           const kidIds = on
             ? [...current.filter((id) => id !== kidId), kidId]
@@ -622,9 +649,10 @@ export function KidProvider({ children }: { children: ReactNode }) {
     const cur = latest.current;
     const withNew = [...cur.completions, completion];
     const dailyOn = cur.wheels.find((w) => w.kidId === kidId)?.dailySpin !== false;
+    const kidTasks = cur.tasks.filter((tk) => taskIsForKid(tk, kidId));
     const allDoneToday =
-      cur.tasks.some((tk) => tk.subtasks.length > 0) &&
-      cur.tasks.every((tk) =>
+      kidTasks.some((tk) => tk.subtasks.length > 0) &&
+      kidTasks.every((tk) =>
         tk.subtasks.every((st) => withNew.some((c) => isSameToday(c, kidId, tk.id, st.id, day))),
       );
     const daily: SpinCredit | null =

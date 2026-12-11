@@ -34,7 +34,7 @@ import KidAvatar from '../components/KidAvatar';
 import ScreenHeader from '../components/ScreenHeader';
 import SpinWheel, { prizeLabel } from '../components/SpinWheel';
 import StarCelebration, { type Celebration } from '../components/StarCelebration';
-import { spinDaysFor, useKids, type Kid, type Note, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
+import { spinDaysFor, taskIsForKid, useKids, type Kid, type Note, type SpinProgress, type SpinWin, type Task } from '../context/KidContext';
 import { currentLocale, isRTL, t } from "@/lib/i18n";
 import { useToast } from '../context/ToastContext';
 
@@ -98,11 +98,13 @@ export default function KidScreen() {
     if (spinTimer.current) clearTimeout(spinTimer.current);
   }, []);
 
+  // Each kid sees only their own tasks (plus the "all kids" ones).
+  const myTasks = selectedKid ? tasks.filter((tk) => taskIsForKid(tk, selectedKid.id)) : tasks;
   // Spins are earned by finishing a spin-reward task (set by a parent for this kid) N days in a row.
   const spinTasks = selectedKid ? tasks.filter((tk) => spinDaysFor(tk, selectedKid.id) != null) : [];
   const spinsLeft = selectedKid ? getAvailableSpins(selectedKid.id).length : 0;
   // Daily spin: finishing every step of every task today (a parent can turn it off per kid).
-  const allSteps = tasks.flatMap((tk) => tk.subtasks.map((st) => ({ taskId: tk.id, subtaskId: st.id })));
+  const allSteps = myTasks.flatMap((tk) => tk.subtasks.map((st) => ({ taskId: tk.id, subtaskId: st.id })));
   const daily =
     selectedKid && isDailySpinOn(selectedKid.id) && allSteps.length > 0
       ? {
@@ -210,7 +212,7 @@ export default function KidScreen() {
       />
       <Screen padded={false} topInset={false} background="transparent">
         <FlatList
-          data={tasks}
+          data={myTasks}
           keyExtractor={(item) => item.id}
           contentContainerStyle={[styles.list, spinsLeft > 0 && canSpin && { paddingBottom: 120 }]}
           ListHeaderComponent={
